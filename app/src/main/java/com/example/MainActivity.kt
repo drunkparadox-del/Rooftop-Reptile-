@@ -74,6 +74,12 @@ class MainActivity : ComponentActivity() {
                         if (latest != hudSnapshot) {
                             hudSnapshot = latest
                         }
+                        lofiMusic.worldTheme = latest.worldTheme
+                        lofiMusic.tempoScale = if (latest.phase == GamePhase.PLAYING) {
+                            (1.0f + latest.fliesCaught * 0.032f).coerceAtMost(1.58f)
+                        } else {
+                            1.0f
+                        }
                         delay(33L)
                     }
                 }
@@ -103,7 +109,9 @@ class MainActivity : ComponentActivity() {
                         },
                         onPickUpgrade = { type -> gameEngine.applyUpgrade(type) },
                         onSelectWorld = { theme -> gameEngine.selectWorld(theme) },
-                        onGearClick = { item -> gameEngine.buyOrEquipGear(item) }
+                        onGearClick = { item -> gameEngine.buyOrEquipGear(item) },
+                        onSelectReptile = { reptile -> gameEngine.selectReptile(reptile) },
+                        onReturnToMenu = { gameEngine.returnToTitle() }
                     )
                 }
             }

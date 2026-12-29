@@ -64,10 +64,19 @@ class GameEngine(
         private set
     var trickCoinsThisRun: Int = 0
         private set
+    var totalFliesEver: Int = maxOf(prefs.getInt("total_flies_ever", 0), bestFlies)
+        private set
+    var selectedReptile: ReptileCharacter = run {
+        val savedId = prefs.getString("selected_reptile", ReptileCharacter.TREE_FROG.id)
+        val candidate = ReptileCharacter.entries.firstOrNull { it.id == savedId } ?: ReptileCharacter.TREE_FROG
+        if (totalFliesEver >= candidate.unlockAtFlies) candidate else ReptileCharacter.TREE_FROG
+    }
+        private set
     var unlockedGear: Set<String> = loadUnlockedGear()
         private set
     var loadout: Loadout = Loadout(
         outfitId = prefs.getString("outfit_id", "vest_orange") ?: "vest_orange",
+        shortsId = prefs.getString("shorts_id", "shorts_none") ?: "shorts_none",
         hatId = prefs.getString("hat_id", "hat_none") ?: "hat_none",
         glovesId = prefs.getString("gloves_id", "gloves_none") ?: "gloves_none",
         shoesId = prefs.getString("shoes_id", "shoes_none") ?: "shoes_none"
@@ -80,13 +89,9 @@ class GameEngine(
         private set
     var grappleLevel: Int = 1
         private set
+    var wallRunLevel: Int = 1
+        private set
     var rocketBootsStacks: Int = 0
-        private set
-    var jetpackLevel: Int = 0
-        private set
-    var jetpackFuel: Float = 0f
-        private set
-    var isJetpackFiring: Boolean = false
         private set
     var shieldTimeLeft: Float = 0f
         private set
@@ -156,13 +161,21 @@ class GameEngine(
         private set
     var airFlipAngle: Float = 0f
         private set
-    var airFlipAxis: Int = 0 // 0 front flip, 1 backflip, 2 360 spin, 3 barrel roll
+    var airFlipTotalAngle: Float = 360f
         private set
+    var airFlipSpeed: Float = 920f
+        private set
+    var activeTrick: AirTrick = AirTrick.FRONT_FLIP
+        private set
+    private var trickChainCount: Int = 0
+    private var lastTrickOrdinal: Int = -1
     private var pendingTrickName: String? = null
     private var pendingTrickCoins: Int = 0
     var mouthOpen: Float = 0f
         private set
     var idleBreathPhase: Float = 0f
+        private set
+    var landingPoseTimer: Float = 0f
         private set
     private var scarfWave: Float = 0f
     fun getScarfWave(): Float = scarfWave
@@ -217,8 +230,8 @@ class GameEngine(
     var birdDangerLevel: Float = 0f
         private set
 
-    // Dynamic weather cycle: CLEAR -> MIST -> RAIN -> STORM
-    var weatherType: WeatherType = WeatherType.CLEAR
+    // Dynamic weather cycle: SUNNY -> CLOUDY -> RAIN -> SNOW -> STORM
+    var weatherType: WeatherType = WeatherType.SUNNY
         private set
     private var weatherTimer: Float = 0f
     var overcast: Float = 0f
@@ -227,9 +240,18 @@ class GameEngine(
         private set
     var rainIntensity: Float = 0f
         private set
+    var snowIntensity: Float = 0f
+        private set
     var lightningFlash: Float = 0f
         private set
     private var lightningCooldown: Float = 4.5f
+    val lightningStrike = LightningStrike()
+    private var lightningStrikeCooldown: Float = 6.5f
+    var cameraFlashBlind: Float = 0f
+        private set
+    var shockFlash: Float = 0f
+        private set
+    private var knockbackTimer: Float = 0f
     var fogColorR: Float = 0.16f
         private set
     var fogColorG: Float = 0.14f
@@ -265,6 +287,7 @@ class GameEngine(
             .putInt("total_coins", totalCoins)
             .putStringSet("unlocked_gear", unlockedGear)
             .putString("outfit_id", loadout.outfitId)
+            .putString("shorts_id", loadout.shortsId)
             .putString("hat_id", loadout.hatId)
             .putString("gloves_id", loadout.glovesId)
             .putString("shoes_id", loadout.shoesId)
@@ -293,11 +316,23 @@ class GameEngine(
         }
         loadout = when (item.category) {
             GearCategory.OUTFIT -> loadout.copy(outfitId = item.id)
+            GearCategory.SHORTS -> loadout.copy(shortsId = item.id)
             GearCategory.HAT -> loadout.copy(hatId = item.id)
             GearCategory.GLOVES -> loadout.copy(glovesId = item.id)
             GearCategory.SHOES -> loadout.copy(shoesId = item.id)
         }
         saveGearPrefs()
+        pushSnapshot()
+        return true
+    }
+
+    fun selectReptile(reptile: ReptileCharacter): Boolean {
+        if (totalFliesEver < reptile.unlockAtFlies) return false
+        if (selectedReptile == reptile) return true
+        selectedReptile = reptile
+        prefs.edit().putString("selected_reptile", reptile.id).apply()
+        soundEngine.playUpgradePick()
+        onHaptic(false)
         pushSnapshot()
         return true
     }
@@ -314,7 +349,7 @@ class GameEngine(
     }
 
     fun getMaxAirJumps(): Int = 1 + rocketBootsStacks
-    fun getMaxJetpackFuel(): Float = if (jetpackLevel <= 0) 0f else (1.8f + (jetpackLevel - 1) * 0.85f)
+    fun getMaxWallEnergy(): Float = MAX_WALL_ENERGY + (wallRunLevel - 1) * 0.65f
     fun getMoveSpeed(): Float = 14.2f * (1f + 0.18f * (speedLevel - 1))
     fun getJumpImpulse(): Float = 16.0f * (1f + 0.18f * (jumpLevel - 1))
     fun getDoubleJumpImpulse(): Float = 14.8f * (1f + 0.18f * (jumpLevel - 1))
@@ -337,7 +372,7 @@ class GameEngine(
         wallMode = WallMode.NONE
         wallGraceTimer = 0f
         wallJumpCooldown = 0f
-        wallEnergy = MAX_WALL_ENERGY
+        wallEnergy = getMaxWallEnergy()
         doubleJumpReady = true
         isTongueActive = false
         tongueLatched = false
@@ -346,11 +381,18 @@ class GameEngine(
         bodyLean = 0f
         bodyBank = 0f
         airFlipAngle = 0f
-        airFlipAxis = 0
+        airFlipTotalAngle = 360f
+        airFlipSpeed = 920f
+        activeTrick = AirTrick.FRONT_FLIP
+        trickChainCount = 0
         pendingTrickName = null
         pendingTrickCoins = 0
         grapplePitchDeg = 0f
-        isJetpackFiring = false
+        cameraFlashBlind = 0f
+        shockFlash = 0f
+        knockbackTimer = 0f
+        landingPoseTimer = 0f
+        lightningStrike.active = false
         mouthWorldPos.set(frogPos.x, frogPos.y + 2.38f, frogPos.z + 0.55f)
         ragdoll.reset()
     }
@@ -368,6 +410,11 @@ class GameEngine(
         birds.clear()
         birdDangerLevel = 0f
         birdAttackCooldown = 4.8f
+        lightningStrike.active = false
+        lightningStrikeCooldown = 6.5f
+        cameraFlashBlind = 0f
+        shockFlash = 0f
+        wallRunLevel = 1
 
         resetWorldPoseForTitle()
         fliesCaught = 0
@@ -381,9 +428,6 @@ class GameEngine(
         speedLevel = 1
         grappleLevel = 1
         rocketBootsStacks = 0
-        jetpackLevel = 0
-        jetpackFuel = 0f
-        isJetpackFiring = false
         shieldTimeLeft = 0f
         shieldCharges = 0
         airJumpsLeft = 1
@@ -438,6 +482,43 @@ class GameEngine(
         pushSnapshot()
     }
 
+    fun returnToTitle() {
+        birds.clear()
+        birdDangerLevel = 0f
+        lightningStrike.active = false
+        cameraFlashBlind = 0f
+        shockFlash = 0f
+        knockbackTimer = 0f
+        wallRunLevel = 1
+        citySpread = 1.0f
+        targetCitySpread = 1.0f
+        world.applyCitySpread(1.0f)
+        for (i in 0 until world.smashers.size) {
+            val s = world.smashers[i]
+            s.isWindingUp = false
+            s.isSwinging = false
+            s.isChasing = false
+            s.windupProgress = 0f
+            s.swingProgress = 0f
+            s.cooldown = 0f
+            s.hitThisSwing = false
+        }
+        for (i in 0 until world.paparazzi.size) {
+            val p = world.paparazzi[i]
+            p.chargeProgress = 0f
+            p.flashTimer = 0f
+            p.cooldown = 2.0f
+        }
+        lastCallout = null
+        calloutTimer = 0f
+        input.clearAll()
+        resetWorldPoseForTitle()
+        spawnNextFly(initial = true)
+        phase = GamePhase.TITLE
+        soundEngine.playTick()
+        pushSnapshot()
+    }
+
     fun moveUpgradeSelection(delta: Int) {
         if (phase != GamePhase.UPGRADE_CHOICE) return
         selectedUpgradeIndex = (selectedUpgradeIndex + delta + 3) % 3
@@ -477,6 +558,12 @@ class GameEngine(
                 showCallout("LONG TONGUE LV.$grappleLevel • GAPS +$spreadPct%", 1)
                 spawnBurst(frogPos.x, frogPos.y + 1.5f, frogPos.z, 20, 1.0f, 0.30f, 0.56f)
             }
+            UpgradeType.WALL_RUNNER -> {
+                wallRunLevel++
+                wallEnergy = getMaxWallEnergy()
+                showCallout("WALL RUNNER LV.$wallRunLevel • GAPS +$spreadPct%", 3)
+                spawnBurst(frogPos.x, frogPos.y + 1.5f, frogPos.z, 22, 0.28f, 0.96f, 0.85f)
+            }
             UpgradeType.ROCKET_BOOTS -> {
                 rocketBootsStacks++
                 airJumpsLeft = getMaxAirJumps()
@@ -489,12 +576,6 @@ class GameEngine(
                 shieldCharges = (shieldCharges + 1).coerceAtMost(3)
                 showCallout("HAWK SHIELD ACTIVE ($shieldCharges HIT)!", 3)
                 spawnBurst(frogPos.x, frogPos.y + 1.5f, frogPos.z, 24, 0.28f, 0.90f, 1.0f)
-            }
-            UpgradeType.JETPACK -> {
-                jetpackLevel++
-                jetpackFuel = getMaxJetpackFuel()
-                showCallout("JETPACK LV.$jetpackLevel • HOLD JUMP!", 0)
-                spawnBurst(frogPos.x, frogPos.y + 1.2f, frogPos.z, 26, 1.0f, 0.72f, 0.18f)
             }
         }
         soundEngine.playUpgradePick()
@@ -556,6 +637,8 @@ class GameEngine(
         fly.y = fly.baseY + sin(fly.hoverTime * 4.2f) * 0.55f
 
         if (timeBonusFlash > 0f) timeBonusFlash = (timeBonusFlash - dt * 1.8f).coerceAtLeast(0f)
+        if (cameraFlashBlind > 0f) cameraFlashBlind = (cameraFlashBlind - dt * 0.42f).coerceAtLeast(0f)
+        if (shockFlash > 0f) shockFlash = (shockFlash - dt * 1.9f).coerceAtLeast(0f)
         if (calloutTimer > 0f) {
             calloutTimer -= dt
             if (calloutTimer <= 0f) lastCallout = null
@@ -675,8 +758,11 @@ class GameEngine(
             }
         }
 
-        // Update diving predator birds!
+        // Update diving predator birds, rooftop smashers, Hollywood paparazzi & storm lightning!
         if (updateBirds(dt)) return
+        updateSmashers(dt)
+        updatePaparazzi(dt)
+        updateLightningStrike(dt)
 
         // Camera orbit input (Touch drag + Right analog stick + Keyboard J/L)
         val lookYawDelta = input.touchCamDeltaYaw +
@@ -739,7 +825,6 @@ class GameEngine(
         }
 
         // Update active tongue grapple
-        isJetpackFiring = false
         if (isTongueActive) {
             updateTongueGrapple(dt, jumpBufferTimer > 0f)
         } else {
@@ -750,19 +835,26 @@ class GameEngine(
                 wallGraceTimer = 0.16f
                 airJumpsLeft = getMaxAirJumps()
                 doubleJumpReady = true
-                if (jetpackLevel > 0) {
-                    jetpackFuel = (jetpackFuel + dt * 0.9f).coerceAtMost(getMaxJetpackFuel())
-                }
             } else {
                 wallGraceTimer = (wallGraceTimer - dt).coerceAtLeast(0f)
             }
 
-            // Normal responsive parkour movement (reduced damping during wall run/climb!)
+            if (knockbackTimer > 0f) {
+                knockbackTimer = (knockbackTimer - dt).coerceAtLeast(0f)
+                if (isGrounded) knockbackTimer = 0f
+            }
+
+            // Normal responsive parkour movement (preserve huge bat knockback arc while flying!)
             if (!isOnWall) {
                 val targetSpeed = getMoveSpeed() * wishMag
                 val targetVx = if (wishMag > 0.05f) (wishX / wishMag) * targetSpeed else 0f
                 val targetVz = if (wishMag > 0.05f) (wishZ / wishMag) * targetSpeed else 0f
-                val accel = if (isGrounded) 14.5f else if (wallJumpCooldown > 0f) 4.0f else 7.2f + (speedLevel - 1) * 1.1f
+                val accel = when {
+                    knockbackTimer > 0f -> 0.16f
+                    isGrounded -> 14.5f
+                    wallJumpCooldown > 0f -> 4.0f
+                    else -> 7.2f + (speedLevel - 1) * 1.1f
+                }
                 frogVel.x = MathUtil.smoothDamp(frogVel.x, targetVx, accel, dt)
                 frogVel.z = MathUtil.smoothDamp(frogVel.z, targetVz, accel, dt)
             }
@@ -772,10 +864,7 @@ class GameEngine(
                 coyoteTimer = 0.13f
                 airJumpsLeft = getMaxAirJumps()
                 doubleJumpReady = true
-                if (jetpackLevel > 0) {
-                    jetpackFuel = (jetpackFuel + dt * 1.35f).coerceAtMost(getMaxJetpackFuel())
-                }
-                wallEnergy = MAX_WALL_ENERGY
+                wallEnergy = getMaxWallEnergy()
                 isOnWall = false
                 wallMode = WallMode.NONE
             } else {
@@ -790,9 +879,9 @@ class GameEngine(
                     coyoteTimer = 0f
                     jumpBufferTimer = 0f
                     squashY = 1.32f
-                    // ~42% chance to style a midair flip trick right off a rooftop!
-                    if (rng.nextFloat() < 0.42f && wishMag > 0.15f) {
-                        triggerTrickFlip(bonusCoins = 8)
+                    // High chance to pull off an expressive parkour flip or stunt right off a rooftop!
+                    if (rng.nextFloat() < 0.68f && wishMag > 0.12f) {
+                        triggerTrickFlip()
                     }
                     soundEngine.playJump()
                     onHaptic(false)
@@ -813,9 +902,9 @@ class GameEngine(
                     wallJumpCooldown = 0.15f
                     airJumpsLeft = getMaxAirJumps()
                     doubleJumpReady = true
-                    wallEnergy = (wallEnergy + 0.85f).coerceAtMost(MAX_WALL_ENERGY)
+                    wallEnergy = (wallEnergy + 0.85f).coerceAtMost(getMaxWallEnergy())
                     jumpBufferTimer = 0f
-                    triggerTrickFlip(bonusCoins = 12, labelOverride = "WALL FLIP")
+                    triggerTrickFlip(bonusCoins = 14)
                     squashY = 1.30f
                     fovKick = 4.5f
                     soundEngine.playJump()
@@ -833,7 +922,7 @@ class GameEngine(
                     airJumpsLeft--
                     doubleJumpReady = airJumpsLeft > 0
                     jumpBufferTimer = 0f
-                    triggerTrickFlip(bonusCoins = if (isRocketJump) 14 else 10)
+                    triggerTrickFlip(bonusCoins = if (isRocketJump) 16 else null)
                     squashY = 1.28f
                     soundEngine.playDoubleJump()
                     onHaptic(false)
@@ -846,17 +935,9 @@ class GameEngine(
                 }
             }
 
-            // Jetpack upward thrust when holding Jump in midair (available once Jetpack upgrade picked!)
+            // Variable jump height gravity
             val jumpHeld = input.touchJumpHeld || input.padJumpHeld || input.keyJumpHeld
-            if (!isGrounded && !isOnWall && jetpackLevel > 0 && jumpHeld && jetpackFuel > 0f && frogVel.y < 14f) {
-                isJetpackFiring = true
-                jetpackFuel = (jetpackFuel - dt).coerceAtLeast(0f)
-                val thrust = getEffectiveGravity() + 20f + jetpackLevel * 3.5f
-                frogVel.y = (frogVel.y + thrust * dt).coerceAtMost(14.5f)
-                if (rng.nextFloat() < 0.65f) {
-                    spawnBurst(frogPos.x, frogPos.y + 0.9f, frogPos.z, 2, 1.0f, 0.68f, 0.16f)
-                }
-            } else if (!isOnWall) {
+            if (!isOnWall) {
                 val effGrav = getEffectiveGravity()
                 val effectiveGravity = if (frogVel.y > 0f && !jumpHeld) effGrav * 1.48f else effGrav
                 frogVel.y -= effectiveGravity * dt
@@ -920,7 +1001,10 @@ class GameEngine(
         }
 
         if (airFlipAngle > 0f) {
-            airFlipAngle = (airFlipAngle - dt * 980f).coerceAtLeast(0f)
+            airFlipAngle = (airFlipAngle - dt * airFlipSpeed).coerceAtLeast(0f)
+        }
+        if (landingPoseTimer > 0f) {
+            landingPoseTimer = (landingPoseTimer - dt).coerceAtLeast(0f)
         }
         squashY = MathUtil.smoothDamp(squashY, 1f + (if (isGrounded && hSpeed < 0.5f) sin(idleBreathPhase) * 0.03f else 0f), 11f, dt)
 
@@ -957,17 +1041,30 @@ class GameEngine(
         )
     }
 
-    private fun triggerTrickFlip(bonusCoins: Int, labelOverride: String? = null) {
-        val axis = rng.nextInt(4)
-        airFlipAxis = axis
-        airFlipAngle = 360f
-        pendingTrickName = labelOverride ?: when (axis) {
-            0 -> "FRONT FLIP"
-            1 -> "BACKFLIP"
-            2 -> "360 SPIN"
-            else -> "BARREL ROLL"
+    private fun triggerTrickFlip(bonusCoins: Int? = null, labelOverride: String? = null) {
+        val allTricks = AirTrick.entries
+        var idx = rng.nextInt(allTricks.size)
+        if (idx == lastTrickOrdinal && allTricks.size > 1) {
+            idx = (idx + 1 + rng.nextInt(allTricks.size - 1)) % allTricks.size
         }
-        pendingTrickCoins = maxOf(pendingTrickCoins, bonusCoins)
+        lastTrickOrdinal = idx
+        val trick = allTricks[idx]
+        activeTrick = trick
+        airFlipTotalAngle = trick.totalDeg
+        airFlipAngle = trick.totalDeg
+        airFlipSpeed = trick.spinSpeed
+        val baseCoins = bonusCoins ?: trick.bonusCoins
+        if (baseCoins > 0) {
+            trickChainCount++
+            val chainBonus = if (trickChainCount >= 2) (trickChainCount - 1) * 5 else 0
+            pendingTrickName = labelOverride ?: trick.label
+            pendingTrickCoins += baseCoins + chainBonus
+            if (trickChainCount >= 2) {
+                showCallout("${trick.label} x$trickChainCount!", 3)
+            }
+        } else {
+            pendingTrickName = labelOverride
+        }
     }
 
     private fun updateTongueGrapple(dt: Float, jumpCancel: Boolean) {
@@ -1029,7 +1126,7 @@ class GameEngine(
         isGrounded = false
         isOnWall = false
         wallMode = WallMode.NONE
-        wallEnergy = MAX_WALL_ENERGY
+        wallEnergy = getMaxWallEnergy()
         airJumpsLeft = getMaxAirJumps()
         doubleJumpReady = true
         mouthOpen = 1f
@@ -1049,8 +1146,8 @@ class GameEngine(
             }
             frogVel.y = maxOf(frogVel.y, minPopVy)
             squashY = 1.24f
-            if (activeAnchorType == AnchorType.LEDGE || rng.nextFloat() < 0.4f) {
-                triggerTrickFlip(bonusCoins = 12, labelOverride = "TONGUE VAULT")
+            if (jumpCancel || activeAnchorType == AnchorType.LEDGE || rng.nextFloat() < 0.78f) {
+                triggerTrickFlip(bonusCoins = 14)
             }
         }
     }
@@ -1086,7 +1183,7 @@ class GameEngine(
                     frogPos.y = b.height
                     frogVel.y = 7.4f // Crisp rooftop vault pop!
                     doubleJumpReady = true
-                    wallEnergy = MAX_WALL_ENERGY
+                    wallEnergy = getMaxWallEnergy()
                     isOnWall = false
                     wallMode = WallMode.NONE
                     mantled = true
@@ -1140,26 +1237,29 @@ class GameEngine(
         if (under != null) {
             groundY = under.height
             if (prevY >= under.height - 0.55f && nextY <= under.height && frogVel.y <= 0f) {
-                if (!isGrounded && frogVel.y < -8f) {
+                if (!isGrounded && frogVel.y < -5f) {
+                    landingPoseTimer = if (frogVel.y < -14f) 0.30f else 0.22f
                     squashY = 0.68f // Juicy landing squash!
                     spawnBurst(frogPos.x, under.height + 0.08f, frogPos.z, 7, 0.85f, 0.90f, 1.0f)
                 }
                 if (!isGrounded && pendingTrickCoins > 0) {
                     val earned = pendingTrickCoins
-                    val trickLabel = pendingTrickName ?: "FLIP"
+                    val trickLabel = pendingTrickName ?: "STUNT"
+                    val chainSuffix = if (trickChainCount >= 2) " x$trickChainCount" else ""
                     trickCoinsThisRun += earned
                     totalCoins += earned
-                    showCallout("$trickLabel! +$earned¢", 0)
-                    spawnBurst(frogPos.x, under.height + 0.5f, frogPos.z, 14, 1.0f, 0.86f, 0.22f)
+                    showCallout("$trickLabel$chainSuffix! +$earned¢", 0)
+                    spawnBurst(frogPos.x, under.height + 0.5f, frogPos.z, 16, 1.0f, 0.86f, 0.22f)
                     pendingTrickCoins = 0
                     pendingTrickName = null
                 }
+                trickChainCount = 0
                 frogPos.y = under.height
                 frogVel.y = 0f
                 isGrounded = true
                 isOnWall = false
                 wallMode = WallMode.NONE
-                wallEnergy = MAX_WALL_ENERGY
+                wallEnergy = getMaxWallEnergy()
                 currentBuildingId = under.id
                 return
             }
@@ -1185,11 +1285,11 @@ class GameEngine(
                 abs(alongWall) >= 0.42f && wallEnergy > 0f -> {
                     wallMode = WallMode.WALL_RUN
                     wallEnergy = (wallEnergy - dt).coerceAtLeast(0f)
-                    val runSpeed = 16.0f * (1f + 0.14f * (speedLevel - 1))
+                    val runSpeed = 16.0f * (1f + 0.14f * (speedLevel - 1) + 0.22f * (wallRunLevel - 1))
                     frogVel.x = tx * (if (alongWall > 0f) runSpeed else -runSpeed) - touchNx * 1.2f
                     frogVel.z = tz * (if (alongWall > 0f) runSpeed else -runSpeed) - touchNz * 1.2f
                     // Gentle upward arc fading to slight drop near end of stamina
-                    val targetVy = if (wallEnergy > MAX_WALL_ENERGY * 0.45f) 2.2f else -1.8f
+                    val targetVy = if (wallEnergy > getMaxWallEnergy() * 0.45f) 2.4f else -1.6f
                     frogVel.y = MathUtil.smoothDamp(frogVel.y, targetVy, 10f, dt)
                     if (elapsedTime - lastWallDustTime > 0.10f) {
                         lastWallDustTime = elapsedTime
@@ -1200,7 +1300,7 @@ class GameEngine(
                 intoWall > 0.28f && wallEnergy > 0f -> {
                     wallMode = WallMode.WALL_CLIMB
                     wallEnergy = (wallEnergy - dt * 0.82f).coerceAtLeast(0f)
-                    val climbSpeed = 11.8f * (1f + 0.12f * (speedLevel - 1))
+                    val climbSpeed = 11.8f * (1f + 0.12f * (speedLevel - 1) + 0.20f * (wallRunLevel - 1))
                     frogVel.y = MathUtil.smoothDamp(frogVel.y, climbSpeed, 12f, dt)
                     frogVel.x = tx * alongWall * 4.2f - touchNx * 0.8f
                     frogVel.z = tz * alongWall * 4.2f - touchNz * 0.8f
@@ -1233,13 +1333,20 @@ class GameEngine(
 
     private fun onFlyCaught() {
         fliesCaught++
+        totalFliesEver++
         combo++
         comboTimer = 9.5f
         if (combo > bestCombo) bestCombo = combo
+        val editor = prefs.edit().putInt("total_flies_ever", totalFliesEver)
         if (fliesCaught > bestFlies) {
             bestFlies = fliesCaught
             isNewBest = true
-            prefs.edit().putInt("best_flies", bestFlies).apply()
+            editor.putInt("best_flies", bestFlies)
+        }
+        editor.apply()
+
+        val newlyUnlockedReptile = ReptileCharacter.entries.firstOrNull {
+            it.unlockAtFlies > 0 && it.unlockAtFlies == totalFliesEver
         }
 
         // Generous Crazy-Taxi style time bonus scaled lightly with combo
@@ -1254,6 +1361,9 @@ class GameEngine(
 
         spawnBurst(fly.x, fly.y, fly.z, 26, 1.0f, 0.88f, 0.14f)
         spawnBurst(fly.x, fly.y, fly.z, 12, 0.25f, 1.0f, 0.45f)
+        if (newlyUnlockedReptile != null) {
+            spawnBurst(frogPos.x, frogPos.y + 1.8f, frogPos.z, 30, 0.28f, 1.0f, 0.72f)
+        }
         soundEngine.playFlyCatch()
         onHaptic(true)
 
@@ -1261,12 +1371,20 @@ class GameEngine(
         if (fliesCaught % 3 == 0) {
             upgradeChoices = rollUpgradeChoices()
             selectedUpgradeIndex = 1
-            showCallout("+$bonusInt" + "s • POWER UP!", 2)
+            if (newlyUnlockedReptile != null) {
+                showCallout("UNLOCKED ${newlyUnlockedReptile.displayName}!", 2)
+            } else {
+                showCallout("+$bonusInt" + "s • POWER UP!", 2)
+            }
             soundEngine.playUpgradeOpen()
             phase = GamePhase.UPGRADE_CHOICE
         } else {
-            val comboText = if (combo >= 2) " • x$combo" else ""
-            showCallout("+$bonusInt" + "s!$comboText", 0)
+            if (newlyUnlockedReptile != null) {
+                showCallout("UNLOCKED ${newlyUnlockedReptile.displayName}!", 2)
+            } else {
+                val comboText = if (combo >= 2) " • x$combo" else ""
+                showCallout("+$bonusInt" + "s!$comboText", 0)
+            }
             spawnNextFly(initial = false)
         }
         pushSnapshot()
@@ -1276,18 +1394,18 @@ class GameEngine(
         val core = listOf(
             UpgradeType.STRONGER_JUMP,
             UpgradeType.FASTER_MOVEMENT,
-            UpgradeType.FARTHER_GRAPPLE
+            UpgradeType.FARTHER_GRAPPLE,
+            UpgradeType.WALL_RUNNER
         ).shuffled(rng)
         val specials = listOf(
             UpgradeType.ROCKET_BOOTS,
-            UpgradeType.BIRD_SHIELD,
-            UpgradeType.JETPACK
+            UpgradeType.BIRD_SHIELD
         ).shuffled(rng)
-        // Always offer at least 1–2 special gadgets alongside core mobility upgrades!
+        // Always offer 1–2 special gadgets alongside core mobility upgrades!
         val pick = mutableListOf<UpgradeType>()
         pick.add(specials[0])
         pick.add(core[0])
-        pick.add(if (rng.nextFloat() < 0.55f) specials[1] else core[1])
+        pick.add(if (rng.nextFloat() < 0.50f) specials[1] else core[1])
         return pick.shuffled(rng)
     }
 
@@ -1296,7 +1414,6 @@ class GameEngine(
         gameOverReason = reason
         isTongueActive = false
         tongueLatched = false
-        isJetpackFiring = false
         screenShake = 0.9f
 
         // Compute run coin reward based on performance & persist immediately!
@@ -1631,6 +1748,208 @@ class GameEngine(
         }
     }
 
+    private fun updateSmashers(dt: Float) {
+        for (i in 0 until world.smashers.size) {
+            val s = world.smashers[i]
+            if (s.cooldown > 0f) s.cooldown = (s.cooldown - dt).coerceAtLeast(0f)
+
+            val dx = frogPos.x - s.x
+            val dz = frogPos.z - s.z
+            val hDist = sqrt(dx * dx + dz * dz)
+            val dy = abs(frogPos.y - s.y)
+            val onSameRoof = dy < 4.5f
+            s.isChasing = false
+
+            // Turn aggressively to track the frog
+            if (hDist < 22.0f && onSameRoof) {
+                val targetYaw = atan2(dx, dz) * MathUtil.RAD_TO_DEG
+                s.yawDeg = MathUtil.lerpAngleDeg(s.yawDeg, targetYaw, (16f * dt).coerceAtMost(1f))
+            }
+
+            if (s.isWindingUp) {
+                s.windupProgress += dt / 0.30f
+                if (s.windupProgress >= 1f) {
+                    s.isWindingUp = false
+                    s.windupProgress = 0f
+                    s.isSwinging = true
+                    s.swingProgress = 0f
+                    s.hitThisSwing = false
+                }
+            } else if (s.isSwinging) {
+                s.swingProgress += dt / 0.18f
+                if (!s.hitThisSwing && s.swingProgress in 0.20f..0.90f && hDist < 5.4f && dy < 4.0f) {
+                    s.hitThisSwing = true
+                    if (shieldTimeLeft > 0f && shieldCharges > 0) {
+                        shieldCharges--
+                        if (shieldCharges <= 0) shieldTimeLeft = 0f
+                        showCallout("PARRIED!", 3)
+                        spawnBurst(frogPos.x, frogPos.y + 1.4f, frogPos.z, 18, 0.28f, 0.92f, 1.0f)
+                        soundEngine.playLatch()
+                        onHaptic(true)
+                        screenShake = 0.5f
+                    } else {
+                        val safeLen = hDist.coerceAtLeast(0.01f)
+                        // Massive HOME RUN launch that sends the frog soaring across the map!
+                        val knockSpeed = 78.0f
+                        frogVel.x = (dx / safeLen) * knockSpeed
+                        frogVel.z = (dz / safeLen) * knockSpeed
+                        frogVel.y = maxOf(frogVel.y, 30.0f)
+                        knockbackTimer = 1.35f
+                        isGrounded = false
+                        isOnWall = false
+                        wallMode = WallMode.NONE
+                        isTongueActive = false
+                        tongueLatched = false
+                        triggerTrickFlip(bonusCoins = 0, labelOverride = "HOME RUN!")
+                        pendingTrickCoins = 0
+                        showCallout("HOME RUN! SENT FLYING!", 1)
+                        spawnBurst(frogPos.x, frogPos.y + 1.3f, frogPos.z, 28, 1.0f, 0.58f, 0.20f)
+                        spawnBurst(frogPos.x, frogPos.y + 1.3f, frogPos.z, 16, 1.0f, 0.92f, 0.50f)
+                        soundEngine.playBatHit()
+                        onHaptic(true)
+                        screenShake = 1.1f
+                        fovKick = 15f
+                    }
+                }
+                if (s.swingProgress >= 1f) {
+                    s.isSwinging = false
+                    s.swingProgress = 0f
+                    s.cooldown = 0.85f
+                }
+            } else if (hDist < 5.0f && dy < 4.0f && s.cooldown <= 0f) {
+                s.isWindingUp = true
+                s.windupProgress = 0f
+            } else if (hDist in 4.6f..22.0f && onSameRoof) {
+                // Sprint aggressively toward the player across the rooftop!
+                val b = world.getBuildingById(s.buildingId)
+                if (b != null) {
+                    val safeLen = hDist.coerceAtLeast(0.01f)
+                    val chaseSpeed = 12.8f
+                    val nx = MathUtil.clamp(s.x + (dx / safeLen) * chaseSpeed * dt, b.minX + 1.4f, b.maxX - 1.4f)
+                    val nz = MathUtil.clamp(s.z + (dz / safeLen) * chaseSpeed * dt, b.minZ + 1.4f, b.maxZ - 1.4f)
+                    if (abs(nx - s.x) > 0.001f || abs(nz - s.z) > 0.001f) {
+                        s.x = nx
+                        s.z = nz
+                        s.offsetX = nx - b.centerX
+                        s.offsetZ = nz - b.centerZ
+                        s.isChasing = true
+                        s.runCycle += dt * 15f
+                    }
+                }
+            }
+        }
+    }
+
+    private fun updatePaparazzi(dt: Float) {
+        if (worldTheme != WorldTheme.HOLLYWOOD) return
+        for (i in 0 until world.paparazzi.size) {
+            val p = world.paparazzi[i]
+            if (p.flashTimer > 0f) p.flashTimer = (p.flashTimer - dt).coerceAtLeast(0f)
+            if (p.cooldown > 0f) p.cooldown = (p.cooldown - dt).coerceAtLeast(0f)
+
+            val dx = frogPos.x - p.x
+            val dz = frogPos.z - p.z
+            val hDist = sqrt(dx * dx + dz * dz)
+            val dy = abs(frogPos.y - p.y)
+
+            if (hDist < 28f) {
+                val targetYaw = atan2(dx, dz) * MathUtil.RAD_TO_DEG
+                p.yawDeg = MathUtil.lerpAngleDeg(p.yawDeg, targetYaw, (8f * dt).coerceAtMost(1f))
+            }
+
+            if (p.chargeProgress > 0f) {
+                p.chargeProgress += dt / 0.65f
+                if (p.chargeProgress >= 1f) {
+                    p.chargeProgress = 0f
+                    p.flashTimer = 0.28f
+                    p.cooldown = 3.8f + rng.nextFloat() * 3.0f
+                    if (hDist < 28f && dy < 14f) {
+                        soundEngine.playCameraFlash()
+                        cameraFlashBlind = maxOf(cameraFlashBlind, 0.92f)
+                        showCallout("PAPARAZZI FLASH!", 0)
+                        onHaptic(false)
+                    }
+                }
+            } else if (p.cooldown <= 0f && hDist < 24f && dy < 12f) {
+                p.chargeProgress = 0.01f
+            }
+        }
+    }
+
+    private fun updateLightningStrike(dt: Float) {
+        if (worldTheme == WorldTheme.MOON || weatherType != WeatherType.STORM) {
+            lightningStrike.active = false
+            return
+        }
+
+        if (lightningStrike.active) {
+            if (lightningStrike.warningTimer > 0f) {
+                lightningStrike.warningTimer = (lightningStrike.warningTimer - dt).coerceAtLeast(0f)
+                if (lightningStrike.warningTimer <= 0f) {
+                    // Strike!
+                    lightningStrike.boltTimer = 0.45f
+                    lightningStrike.struckPlayer = false
+                    lightningFlash = 1.0f
+                    soundEngine.playLightningZap()
+                    screenShake = maxOf(screenShake, 0.85f)
+                    spawnBurst(lightningStrike.x, lightningStrike.y + 0.5f, lightningStrike.z, 24, 0.52f, 0.92f, 1.0f)
+
+                    val hDist = sqrt(
+                        (frogPos.x - lightningStrike.x) * (frogPos.x - lightningStrike.x) +
+                            (frogPos.z - lightningStrike.z) * (frogPos.z - lightningStrike.z)
+                    )
+                    val dy = abs(frogPos.y - lightningStrike.y)
+                    if (hDist < 3.8f && dy < 8.0f) {
+                        lightningStrike.struckPlayer = true
+                        if (shieldTimeLeft > 0f && shieldCharges > 0) {
+                            shieldCharges--
+                            if (shieldCharges <= 0) shieldTimeLeft = 0f
+                            showCallout("SHIELDED!", 3)
+                            spawnBurst(frogPos.x, frogPos.y + 1.5f, frogPos.z, 22, 0.28f, 0.92f, 1.0f)
+                            onHaptic(true)
+                        } else {
+                            shockFlash = 0.90f
+                            val ang = rng.nextFloat() * (PI * 2.0).toFloat()
+                            frogVel.x = cos(ang) * 16f
+                            frogVel.z = sin(ang) * 16f
+                            frogVel.y = maxOf(frogVel.y, 20f)
+                            isGrounded = false
+                            isOnWall = false
+                            wallMode = WallMode.NONE
+                            timeLeft = (timeLeft - 5f).coerceAtLeast(0.5f)
+                            showCallout("ZAPPED! -5s", 3)
+                            spawnBurst(frogPos.x, frogPos.y + 1.4f, frogPos.z, 26, 0.60f, 0.96f, 1.0f)
+                            onHaptic(true)
+                        }
+                    }
+                }
+            } else {
+                lightningStrike.boltTimer = (lightningStrike.boltTimer - dt).coerceAtLeast(0f)
+                if (lightningStrike.boltTimer <= 0f) {
+                    lightningStrike.active = false
+                    lightningStrikeCooldown = 5.5f + rng.nextFloat() * 5.0f
+                }
+            }
+        } else {
+            lightningStrikeCooldown -= dt
+            if (lightningStrikeCooldown <= 0f) {
+                val curB = world.getBuildingById(currentBuildingId) ?: world.playableBuildings.first()
+                val offX = (rng.nextFloat() - 0.5f) * 9.0f
+                val offZ = (rng.nextFloat() - 0.5f) * 9.0f
+                val tx = MathUtil.clamp(frogPos.x + offX, curB.minX + 1.5f, curB.maxX - 1.5f)
+                val tz = MathUtil.clamp(frogPos.z + offZ, curB.minZ + 1.5f, curB.maxZ - 1.5f)
+                lightningStrike.active = true
+                lightningStrike.x = tx
+                lightningStrike.y = curB.height
+                lightningStrike.z = tz
+                lightningStrike.warningDuration = 1.25f
+                lightningStrike.warningTimer = 1.25f
+                lightningStrike.boltTimer = 0f
+                lightningStrike.struckPlayer = false
+            }
+        }
+    }
+
     private fun updateWeather(dt: Float) {
         weatherTimer += dt
         if (weatherTimer >= WEATHER_PHASE_DURATION) {
@@ -1639,43 +1958,51 @@ class GameEngine(
             weatherType = values[(weatherType.ordinal + 1) % values.size]
             if (weatherType == WeatherType.STORM) {
                 lightningCooldown = 1.6f + rng.nextFloat() * 2.4f
+                lightningStrikeCooldown = 3.2f + rng.nextFloat() * 2.8f
             }
         }
 
         val targetOvercast: Float
         val targetFog: Float
         val targetRain: Float
+        val targetSnow: Float
         val targetR: Float
         val targetG: Float
         val targetB: Float
 
         when (worldTheme) {
             WorldTheme.MOON -> {
-                targetOvercast = if (weatherType == WeatherType.MIST) 0.25f else 0.0f
-                targetFog = if (weatherType == WeatherType.MIST) 0.24f else 0.06f
+                targetOvercast = 0.0f
+                targetFog = 0.06f
                 targetRain = 0.0f
+                targetSnow = 0.0f
                 targetR = 0.04f; targetG = 0.06f; targetB = 0.13f
             }
             WorldTheme.HOLLYWOOD -> {
-                targetOvercast = if (weatherType == WeatherType.MIST) 0.30f else 0.08f
-                targetFog = if (weatherType == WeatherType.MIST) 0.34f else 0.12f
-                targetRain = 0.0f
-                targetR = 0.42f; targetG = 0.24f; targetB = 0.28f
+                when (weatherType) {
+                    WeatherType.SUNNY -> { targetOvercast = 0.04f; targetFog = 0.10f; targetRain = 0.0f; targetSnow = 0.0f; targetR = 0.44f; targetG = 0.25f; targetB = 0.29f }
+                    WeatherType.CLOUDY -> { targetOvercast = 0.38f; targetFog = 0.42f; targetRain = 0.0f; targetSnow = 0.0f; targetR = 0.34f; targetG = 0.26f; targetB = 0.32f }
+                    WeatherType.RAIN -> { targetOvercast = 0.72f; targetFog = 0.50f; targetRain = 0.68f; targetSnow = 0.0f; targetR = 0.22f; targetG = 0.18f; targetB = 0.28f }
+                    WeatherType.SNOW -> { targetOvercast = 0.64f; targetFog = 0.56f; targetRain = 0.0f; targetSnow = 0.85f; targetR = 0.36f; targetG = 0.35f; targetB = 0.44f }
+                    WeatherType.STORM -> { targetOvercast = 0.94f; targetFog = 0.74f; targetRain = 0.96f; targetSnow = 0.0f; targetR = 0.14f; targetG = 0.12f; targetB = 0.22f }
+                }
             }
             WorldTheme.VALHALLA -> {
                 when (weatherType) {
-                    WeatherType.CLEAR -> { targetOvercast = 0.05f; targetFog = 0.10f; targetRain = 0.0f; targetR = 0.07f; targetG = 0.18f; targetB = 0.20f }
-                    WeatherType.MIST -> { targetOvercast = 0.38f; targetFog = 0.56f; targetRain = 0.0f; targetR = 0.12f; targetG = 0.24f; targetB = 0.28f }
-                    WeatherType.RAIN -> { targetOvercast = 0.68f; targetFog = 0.48f; targetRain = 0.62f; targetR = 0.06f; targetG = 0.15f; targetB = 0.22f }
-                    WeatherType.STORM -> { targetOvercast = 0.90f; targetFog = 0.68f; targetRain = 0.88f; targetR = 0.05f; targetG = 0.10f; targetB = 0.18f }
+                    WeatherType.SUNNY -> { targetOvercast = 0.05f; targetFog = 0.10f; targetRain = 0.0f; targetSnow = 0.0f; targetR = 0.07f; targetG = 0.18f; targetB = 0.20f }
+                    WeatherType.CLOUDY -> { targetOvercast = 0.38f; targetFog = 0.52f; targetRain = 0.0f; targetSnow = 0.0f; targetR = 0.12f; targetG = 0.24f; targetB = 0.28f }
+                    WeatherType.RAIN -> { targetOvercast = 0.68f; targetFog = 0.48f; targetRain = 0.64f; targetSnow = 0.0f; targetR = 0.06f; targetG = 0.15f; targetB = 0.22f }
+                    WeatherType.SNOW -> { targetOvercast = 0.58f; targetFog = 0.54f; targetRain = 0.0f; targetSnow = 0.92f; targetR = 0.22f; targetG = 0.30f; targetB = 0.38f }
+                    WeatherType.STORM -> { targetOvercast = 0.90f; targetFog = 0.68f; targetRain = 0.90f; targetSnow = 0.0f; targetR = 0.05f; targetG = 0.10f; targetB = 0.18f }
                 }
             }
             WorldTheme.JAPAN -> {
                 when (weatherType) {
-                    WeatherType.CLEAR -> { targetOvercast = 0.0f; targetFog = 0.0f; targetRain = 0.0f; targetR = 0.16f; targetG = 0.14f; targetB = 0.30f }
-                    WeatherType.MIST -> { targetOvercast = 0.42f; targetFog = 0.68f; targetRain = 0.0f; targetR = 0.24f; targetG = 0.27f; targetB = 0.38f }
-                    WeatherType.RAIN -> { targetOvercast = 0.78f; targetFog = 0.52f; targetRain = 0.72f; targetR = 0.12f; targetG = 0.16f; targetB = 0.25f }
-                    WeatherType.STORM -> { targetOvercast = 0.96f; targetFog = 0.78f; targetRain = 1.0f; targetR = 0.09f; targetG = 0.12f; targetB = 0.20f }
+                    WeatherType.SUNNY -> { targetOvercast = 0.0f; targetFog = 0.0f; targetRain = 0.0f; targetSnow = 0.0f; targetR = 0.16f; targetG = 0.14f; targetB = 0.30f }
+                    WeatherType.CLOUDY -> { targetOvercast = 0.42f; targetFog = 0.62f; targetRain = 0.0f; targetSnow = 0.0f; targetR = 0.24f; targetG = 0.27f; targetB = 0.38f }
+                    WeatherType.RAIN -> { targetOvercast = 0.78f; targetFog = 0.52f; targetRain = 0.74f; targetSnow = 0.0f; targetR = 0.12f; targetG = 0.16f; targetB = 0.25f }
+                    WeatherType.SNOW -> { targetOvercast = 0.62f; targetFog = 0.58f; targetRain = 0.0f; targetSnow = 0.88f; targetR = 0.28f; targetG = 0.32f; targetB = 0.44f }
+                    WeatherType.STORM -> { targetOvercast = 0.96f; targetFog = 0.78f; targetRain = 1.0f; targetSnow = 0.0f; targetR = 0.09f; targetG = 0.12f; targetB = 0.20f }
                 }
             }
         }
@@ -1683,15 +2010,16 @@ class GameEngine(
         overcast = MathUtil.smoothDamp(overcast, targetOvercast, 0.55f, dt)
         fogDensity = MathUtil.smoothDamp(fogDensity, targetFog, 0.55f, dt)
         rainIntensity = MathUtil.smoothDamp(rainIntensity, targetRain, 0.70f, dt)
+        snowIntensity = MathUtil.smoothDamp(snowIntensity, targetSnow, 0.70f, dt)
         fogColorR = MathUtil.smoothDamp(fogColorR, targetR, 0.55f, dt)
         fogColorG = MathUtil.smoothDamp(fogColorG, targetG, 0.55f, dt)
         fogColorB = MathUtil.smoothDamp(fogColorB, targetB, 0.55f, dt)
 
-        // Occasional dramatic lightning flash + distant thunder during STORM (rainy worlds only)
+        // Occasional ambient lightning flash + distant thunder during STORM (all non-lunar worlds)
         if (lightningFlash > 0f) {
             lightningFlash = (lightningFlash - dt * 2.9f).coerceAtLeast(0f)
         }
-        if (worldTheme.hasRain && weatherType == WeatherType.STORM) {
+        if (worldTheme != WorldTheme.MOON && weatherType == WeatherType.STORM) {
             lightningCooldown -= dt
             if (lightningCooldown <= 0f) {
                 lightningFlash = 0.78f + rng.nextFloat() * 0.22f
@@ -1715,9 +2043,6 @@ class GameEngine(
         val worldAngleToFly = atan2(dx, -dz) * MathUtil.RAD_TO_DEG
         val relativeArrowDeg = MathUtil.normalizeAngleDeg(worldAngleToFly - camYawDeg)
 
-        val maxFuel = getMaxJetpackFuel()
-        val fuelRatio = if (maxFuel > 0f) (jetpackFuel / maxFuel).coerceIn(0f, 1f) else 0f
-
         snapshot = HudSnapshot(
             phase = phase,
             worldTheme = worldTheme,
@@ -1730,14 +2055,15 @@ class GameEngine(
             totalCoins = totalCoins,
             lastRunCoins = lastRunCoins,
             trickCoinsThisRun = trickCoinsThisRun,
+            totalFliesEver = totalFliesEver,
+            selectedReptile = selectedReptile,
             unlockedGear = unlockedGear,
             loadout = loadout,
             jumpLevel = jumpLevel,
             speedLevel = speedLevel,
             grappleLevel = grappleLevel,
+            wallRunLevel = wallRunLevel,
             rocketBootsStacks = rocketBootsStacks,
-            jetpackLevel = jetpackLevel,
-            jetpackFuelRatio = fuelRatio,
             shieldTimeLeft = shieldTimeLeft,
             shieldCharges = shieldCharges,
             airJumpsLeft = airJumpsLeft,
@@ -1755,6 +2081,8 @@ class GameEngine(
             citySpread = citySpread,
             activeBirdCount = birds.size,
             birdDangerLevel = birdDangerLevel,
+            cameraFlashBlind = cameraFlashBlind,
+            shockFlash = shockFlash,
             gameOverReason = gameOverReason,
             selectedUpgradeIndex = selectedUpgradeIndex,
             lastCallout = lastCallout,

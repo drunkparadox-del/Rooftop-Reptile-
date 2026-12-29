@@ -281,11 +281,13 @@ class StreetShader {
     val uModel = GLES20.glGetUniformLocation(program, "uModel")
     val uCamPos = GLES20.glGetUniformLocation(program, "uCamPos")
     val uCitySpread = GLES20.glGetUniformLocation(program, "uCitySpread")
+    val uCellSpacing = GLES20.glGetUniformLocation(program, "uCellSpacing")
     val uWetness = GLES20.glGetUniformLocation(program, "uWetness")
     val uFogDensity = GLES20.glGetUniformLocation(program, "uFogDensity")
     val uFogColor = GLES20.glGetUniformLocation(program, "uFogColor")
     val uLightning = GLES20.glGetUniformLocation(program, "uLightning")
     val uWorldTheme = GLES20.glGetUniformLocation(program, "uWorldTheme")
+    val uSnow = GLES20.glGetUniformLocation(program, "uSnow")
 
     companion object {
         private const val VERTEX = """
@@ -305,11 +307,13 @@ class StreetShader {
             varying vec3 vWorldPos;
             uniform vec3 uCamPos;
             uniform float uCitySpread;
+            uniform float uCellSpacing;
             uniform float uWetness;
             uniform float uFogDensity;
             uniform vec3 uFogColor;
             uniform float uLightning;
             uniform float uWorldTheme;
+            uniform float uSnow;
 
             float hash(vec2 p) {
                 return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -331,7 +335,7 @@ class StreetShader {
             }
 
             void main() {
-                float cellSize = 23.5 * max(uCitySpread, 0.5);
+                float cellSize = max(uCellSpacing, 12.0) * max(uCitySpread, 0.5);
                 vec2 p = vWorldPos.xz + vec2(cellSize * 0.5);
                 vec2 f = mod(p, cellSize) - cellSize * 0.5;
                 float ax = abs(f.x);
@@ -340,21 +344,27 @@ class StreetShader {
 
                 vec3 col;
                 if (uWorldTheme > 0.5 && uWorldTheme < 1.5) {
-                    // Lunar regolith basalt craters & glowing cyan transit tracks!
-                    float dust = vnoise(vWorldPos.xz * 0.25);
-                    float crater = smoothstep(0.68, 0.78, vnoise(vWorldPos.xz * 0.14));
-                    col = mix(vec3(0.11, 0.12, 0.15), vec3(0.22, 0.24, 0.28), dust) * (0.85 + grain * 0.6);
-                    col *= mix(1.0, 0.68, crater);
-                    float trackX = step(abs(ax - 1.2), 0.14) + step(abs(az - 1.2), 0.14);
-                    col = mix(col, vec3(0.22, 0.85, 1.0), min(trackX, 1.0) * 0.48);
+                    // Lunar regolith dust & craters with dark basalt shadows & rover tracks!
+                    float dust = vnoise(vWorldPos.xz * 0.22);
+                    float crater = smoothstep(0.64, 0.78, vnoise(vWorldPos.xz * 0.12));
+                    float pebble = smoothstep(0.76, 0.88, hash(floor(vWorldPos.xz * 1.4)));
+                    col = mix(vec3(0.22, 0.24, 0.26), vec3(0.42, 0.44, 0.40), dust) * (0.86 + grain * 0.55);
+                    col *= mix(1.0, 0.64, crater);
+                    col = mix(col, vec3(0.14, 0.18, 0.22), pebble * 0.45);
+                    float trackX = step(abs(ax - 1.3), 0.14) + step(abs(az - 1.3), 0.14);
+                    col = mix(col, vec3(0.24, 0.78, 0.92), min(trackX, 1.0) * 0.35);
                 } else if (uWorldTheme > 2.5) {
-                    // Valhalla dark stone plaza with glowing emerald/gold runic grid!
-                    float stone = vnoise(vWorldPos.xz * 0.32);
-                    col = mix(vec3(0.05, 0.07, 0.10), vec3(0.11, 0.14, 0.19), stone) + vec3(grain * 0.09);
-                    float runeLine = max(step(abs(ax), 0.18), step(abs(az), 0.18));
-                    col = mix(col, vec3(0.88, 0.72, 0.26), runeLine * 0.65);
-                    float crossGlow = exp(-(ax * ax * 0.12 + az * az * 0.12));
-                    col += vec3(0.18, 0.76, 0.58) * crossGlow * 0.42;
+                    // Valhalla Nordic cobblestone village paths & mossy meadow ground!
+                    float cobble = vnoise(vWorldPos.xz * 2.2);
+                    float meadow = vnoise(vWorldPos.xz * 0.28);
+                    float isPath = step(ax, 3.8) + step(az, 3.8);
+                    vec3 cobbleCol = mix(vec3(0.14, 0.15, 0.18), vec3(0.26, 0.27, 0.30), cobble) + vec3(grain * 0.08);
+                    vec3 grassCol = mix(vec3(0.10, 0.16, 0.08), vec3(0.20, 0.28, 0.11), meadow) + vec3(grain * 0.05);
+                    col = isPath > 0.5 ? cobbleCol : grassCol;
+                    float curb = step(3.5, ax) * step(ax, 4.1) + step(3.5, az) * step(az, 4.1);
+                    col = mix(col, vec3(0.32, 0.33, 0.36), min(curb, 1.0) * 0.45);
+                    float hearthGlow = exp(-(ax * ax * 0.10 + az * az * 0.10));
+                    col += vec3(0.72, 0.44, 0.16) * hearthGlow * 0.32;
                 } else {
                     vec3 asphalt = uWorldTheme > 1.5 ? vec3(0.06, 0.05, 0.07) : vec3(0.035, 0.042, 0.068);
                     asphalt += vec3(grain * 0.12);
@@ -382,6 +392,12 @@ class StreetShader {
                         vec3 refl = mix(vec3(0.14, 0.20, 0.34), vec3(0.52, 0.16, 0.42), puddle);
                         col += refl * fresnel * uWetness * 0.55;
                     }
+                }
+
+                // Gentle snow dusting during SNOW weather (non-lunar worlds)
+                if (uSnow > 0.01 && (uWorldTheme < 0.5 || uWorldTheme > 1.5)) {
+                    float drift = smoothstep(0.28, 0.72, vnoise(vWorldPos.xz * 0.18));
+                    col = mix(col, vec3(0.84, 0.89, 0.96), uSnow * drift * 0.65);
                 }
 
                 col += vec3(0.35, 0.50, 0.82) * uLightning * 0.28;
@@ -424,6 +440,7 @@ class BuildingShader {
     val uLightning = GLES20.glGetUniformLocation(program, "uLightning")
     val uWetness = GLES20.glGetUniformLocation(program, "uWetness")
     val uWorldTheme = GLES20.glGetUniformLocation(program, "uWorldTheme")
+    val uSnow = GLES20.glGetUniformLocation(program, "uSnow")
 
     companion object {
         private const val VERTEX = """
@@ -460,6 +477,7 @@ class BuildingShader {
             uniform float uLightning;
             uniform float uWetness;
             uniform float uWorldTheme;
+            uniform float uSnow;
 
             float hash(vec2 p) {
                 return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -534,6 +552,11 @@ class BuildingShader {
                         col = mix(col, skyRefl + col * 0.35, puddleMask * fresnel * wetSurf * 0.68);
                         col += vec3(0.95, 0.96, 1.0) * spec;
                     }
+                    // Crisp snow layer blanketing rooftops during SNOW weather!
+                    if (uSnow > 0.01 && (uWorldTheme < 0.5 || uWorldTheme > 1.5)) {
+                        float sn = smoothstep(0.22, 0.68, vnoise(roofUv * 0.34 + uSeed * 0.1));
+                        col = mix(col, vec3(0.88, 0.92, 0.98) * (0.72 + diff * 0.38), uSnow * (0.48 + sn * 0.42));
+                    }
                     col += vec3(0.45, 0.58, 0.92) * uLightning * (0.32 + diff * 0.48);
                 } else {
                     // Facade wall with ribbed masonry, recessed parallax windows, and dark glass rain streaks
@@ -550,8 +573,8 @@ class BuildingShader {
                     float isWin = inX * inY;
                     float isSill = step(0.12, f.x) * step(f.x, 0.88) * step(0.16, f.y) * step(f.y, 0.21);
 
-                    // Keep bottom lobby & upper parapet solid concrete
-                    float bandMask = step(2.2, vWorldPos.y) * step(vWorldPos.y, uHeight - 1.15);
+                    // Keep bottom lobby & upper parapet solid
+                    float bandMask = step(1.85, vWorldPos.y) * step(vWorldPos.y, uHeight - 0.85);
                     isWin *= bandMask;
 
                     // Vertical pilasters & horizontal cornice ledges for strong PS3 normal relief
@@ -574,7 +597,84 @@ class BuildingShader {
                     float wallSpec = pow(max(dot(n, normalize(lightDir + viewDir)), 0.0001), 22.0) * uWetness * 0.22;
                     wall += vec3(0.75, 0.85, 1.0) * wallSpec;
 
-                    if (isWin > 0.5) {
+                    if (uWorldTheme > 2.5) {
+                        // VALHALLA: Icelandic Viking stave-hall facade — dry-stone cobble base, charcoal vertical planks, crisp white-framed paned windows!
+                        float plankGroove = smoothstep(0.08, 0.0, abs(fract(uCoord * 1.65) - 0.5));
+                        float woodGrain = vnoise(vec2(uCoord * 4.0, vWorldPos.y * 0.6 + uSeed));
+                        vec3 timber = mix(vec3(0.08, 0.09, 0.11), vec3(0.16, 0.17, 0.20), woodGrain);
+                        timber *= (1.0 - plankGroove * 0.42);
+                        col = timber * (0.58 + diff * 0.65 + fill * 0.45);
+
+                        // Dry-stone gray cobblestone foundation wall along lower 1.65m
+                        if (vWorldPos.y < 1.65) {
+                            float stoneCell = vnoise(vec2(uCoord * 2.4, vWorldPos.y * 3.0 + uSeed));
+                            float mortar = step(0.86, fract(uCoord * 1.4 + floor(vWorldPos.y * 2.2) * 0.45)) + step(0.86, fract(vWorldPos.y * 2.2));
+                            vec3 stoneCol = mix(vec3(0.28, 0.30, 0.32), vec3(0.46, 0.48, 0.48), stoneCell);
+                            stoneCol *= (1.0 - min(mortar, 1.0) * 0.48);
+                            col = stoneCol * (0.58 + diff * 0.62 + fill * 0.42);
+                        } else {
+                            // Crisp white-framed Nordic cottage windows with cross mullions!
+                            vec2 vg = vec2(uCoord * 0.30, (vWorldPos.y - 1.65) * 0.34);
+                            vec2 vf = fract(vg);
+                            vec2 vCell = floor(vg);
+                            float inFrame = step(0.20, vf.x) * step(vf.x, 0.80) * step(0.18, vf.y) * step(vf.y, 0.82) * step(vWorldPos.y, uHeight - 0.95);
+                            float inPane = step(0.27, vf.x) * step(vf.x, 0.73) * step(0.25, vf.y) * step(vf.y, 0.75) * step(vWorldPos.y, uHeight - 0.95);
+                            float crossBar = step(abs(vf.x - 0.50), 0.032) + step(abs(vf.y - 0.50), 0.036);
+                            if (inFrame > 0.5) {
+                                if (inPane > 0.5 && crossBar < 0.5) {
+                                    float vrnd = hash(vCell + vec2(uSeed * 9.3, uSeed * 21.1));
+                                    if (vrnd > 0.48) {
+                                        // Warm candle/hearth amber glow inside Viking hall windows
+                                        col = vec3(1.06, 0.74, 0.36) * mix(0.75, 1.12, vf.y);
+                                        emissive = 1.0;
+                                    } else {
+                                        col = vec3(0.06, 0.08, 0.12) + vec3(0.10, 0.14, 0.22) * vf.y;
+                                    }
+                                } else {
+                                    // Crisp painted white window casing & cross mullions!
+                                    col = vec3(0.90, 0.90, 0.86) * (0.68 + diff * 0.45);
+                                }
+                            }
+                        }
+                    } else if (uWorldTheme > 0.5 && uWorldTheme < 1.5) {
+                        // LUNAR CITY: Retro-futuristic moon outpost & geodesic colony hull panels!
+                        float hFrac = vWorldPos.y / max(uHeight, 1.0);
+                        float panelSeamV = step(0.95, fract(uCoord * 0.32));
+                        float panelSeamH = step(0.94, fract(vWorldPos.y * 0.35));
+                        if (hFrac > 0.44 && vWorldPos.y < uHeight - 0.65) {
+                            // Wide panoramic segmented observation window band on upper deck!
+                            float panF = fract(uCoord * 0.28);
+                            float mullion = step(0.90, panF) + step(panF, 0.08);
+                            float midBar = step(abs(hFrac - 0.72), 0.025);
+                            if (mullion > 0.5 || midBar > 0.5) {
+                                col = uBaseColor * (0.68 + diff * 0.48 + fill * 0.35);
+                            } else {
+                                float bayRnd = hash(vec2(floor(uCoord * 0.28), floor(uSeed * 7.0)));
+                                if (bayRnd > 0.38) {
+                                    // Warm sunlit cream-amber retro outpost interior glass (Ref Image 1)
+                                    col = mix(vec3(0.86, 0.84, 0.64), vec3(1.05, 0.98, 0.78), hFrac);
+                                    emissive = 1.0;
+                                } else {
+                                    // Deep space-teal panoramic observatory glass (Ref Image 2)
+                                    col = mix(vec3(0.06, 0.16, 0.22), vec3(0.14, 0.36, 0.44), hFrac);
+                                    col += vec3(0.32, 0.76, 0.88) * pow(max(1.0 - max(dot(n, viewDir), 0.0), 0.0001), 2.2) * 0.45;
+                                }
+                            }
+                        } else {
+                            // Recessed teal-slate lower colony base & white upper cornice with occasional crimson-trimmed window!
+                            vec3 hullBase = hFrac <= 0.44 ? mix(uBaseColor * 0.62, vec3(0.24, 0.46, 0.54), 0.45) : uBaseColor;
+                            hullBase *= (1.0 - min(panelSeamV + panelSeamH, 1.0) * 0.22);
+                            col = hullBase * (0.62 + diff * 0.52 + fill * 0.38);
+                            // Crimson-framed lower viewport window inspired by Ref Image 1
+                            vec2 lg = vec2(uCoord * 0.22, vWorldPos.y * 0.36);
+                            vec2 lf = fract(lg);
+                            float inLowFrame = step(0.18, lf.x) * step(lf.x, 0.82) * step(0.18, lf.y) * step(lf.y, 0.82) * step(0.8, vWorldPos.y) * step(hFrac, 0.40);
+                            float inLowGlass = step(0.25, lf.x) * step(lf.x, 0.75) * step(0.26, lf.y) * step(lf.y, 0.74) * step(0.8, vWorldPos.y) * step(hFrac, 0.40);
+                            if (inLowFrame > 0.5) {
+                                col = inLowGlass > 0.5 ? vec3(0.08, 0.16, 0.22) : vec3(0.68, 0.16, 0.22) * (0.65 + diff * 0.45);
+                            }
+                        }
+                    } else if (isWin > 0.5) {
                         float rnd = hash(cell + vec2(uSeed * 17.3, uSeed * 43.7));
                         float floorLitBias = hash(vec2(cell.y, uSeed * 7.1));
                         float lit = step(0.54 - floorLitBias * 0.18, rnd);
@@ -591,13 +691,7 @@ class BuildingShader {
 
                         if (lit > 0.5) {
                             vec3 wCol = vec3(1.05, 0.80, 0.42);
-                            if (uWorldTheme > 0.5 && uWorldTheme < 1.5) {
-                                // Lunar City: crisp pressurized cyan, ice-white & occasional gold lab pods
-                                wCol = rnd > 0.86 ? vec3(1.05, 0.86, 0.42) : (rnd > 0.65 ? vec3(0.45, 0.94, 1.18) : vec3(0.86, 0.96, 1.12));
-                            } else if (uWorldTheme > 2.5) {
-                                // Valhalla: warm hearth torchlight & turquoise rune glass
-                                wCol = rnd > 0.80 ? vec3(0.30, 0.98, 0.82) : vec3(1.12, 0.68, 0.24);
-                            } else if (uWorldTheme > 1.5) {
+                            if (uWorldTheme > 1.5) {
                                 // Hollywood: warm golden sunset amber & cream condo glow
                                 wCol = rnd > 0.84 ? vec3(1.12, 0.96, 0.72) : vec3(1.10, 0.68, 0.30);
                             } else {
@@ -630,6 +724,13 @@ class BuildingShader {
                         }
                     } else {
                         col = wall;
+                    }
+
+                    // Hollywood bright golden marquee light bands!
+                    if (uWorldTheme > 1.5 && uWorldTheme < 2.5) {
+                        float marquee = smoothstep(0.08, 0.0, abs(vWorldPos.y - (uHeight - 1.6)));
+                        float bulb = 0.55 + 0.45 * sin((abs(n.x) > 0.5 ? vWorldPos.z : vWorldPos.x) * 4.5 + uTime * 5.0);
+                        col += vec3(1.18, 0.82, 0.28) * marquee * bulb * 0.78;
                     }
                 }
 

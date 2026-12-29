@@ -32,6 +32,9 @@ class SoundEngine {
     private val dodgePcm by lazy { synthArpeggio(floatArrayOf(659.25f, 987.77f), 0.045f, 0.28f) }
     private val cityShiftPcm by lazy { synthSweep(0.45f, 120f, 68f, 0.34f, triangle = true) }
     private val thunderPcm by lazy { synthThunder(1.45f, 0.36f) }
+    private val cameraFlashPcm by lazy { synthSweep(0.11f, 3400f, 1100f, 0.28f, triangle = false) }
+    private val batHitPcm by lazy { synthSweep(0.18f, 310f, 92f, 0.48f, triangle = true) }
+    private val lightningZapPcm by lazy { synthThunder(0.75f, 0.48f) }
 
     fun playJump() = playAsync(jumpPcm)
     fun playDoubleJump() = playAsync(doubleJumpPcm)
@@ -48,6 +51,9 @@ class SoundEngine {
     fun playDodge() = playAsync(dodgePcm)
     fun playCityShift() = playAsync(cityShiftPcm)
     fun playThunder() = playAsync(thunderPcm)
+    fun playCameraFlash() = playAsync(cameraFlashPcm)
+    fun playBatHit() = playAsync(batHitPcm)
+    fun playLightningZap() = playAsync(lightningZapPcm)
 
     private fun playAsync(pcm: ShortArray) {
         if (muted) return

@@ -5,6 +5,7 @@
     <string name="play_again">PLAY AGAIN</string>
     <string name="resume">RESUME</string>
     <string name="restart">RESTART</string>
+    <string name="return_to_menu">MAIN MENU</string>
     <string name="paused_title">PAUSED</string>
     <string name="shop_cta">GEAR</string>
     <string name="shop_title">WARDROBE</string>
@@ -21,12 +22,12 @@
     <string name="upgrade_speed_desc">Faster sprint &amp; air control</string>
     <string name="upgrade_grapple_title">LONG TONGUE</string>
     <string name="upgrade_grapple_desc">Farther grapple &amp; faster zip</string>
+    <string name="upgrade_wall_title">WALL RUNNER</string>
+    <string name="upgrade_wall_desc">Faster wall-run, climb &amp; grip</string>
     <string name="upgrade_rocket_title">ROCKET BOOTS</string>
     <string name="upgrade_rocket_desc">Stackable +1 extra midair jump!</string>
     <string name="upgrade_shield_title">HAWK SHIELD</string>
     <string name="upgrade_shield_desc">Temporary shield repels birds</string>
-    <string name="upgrade_jetpack_title">JETPACK</string>
-    <string name="upgrade_jetpack_desc">Hold Jump in air to fly!</string>
     <string name="game_over_fall">FELL TO THE STREET</string>
     <string name="game_over_time">TIME UP!</string>
     <string name="game_over_bird">SNATCHED BY A BIRD!</string>
@@ -42,9 +43,10 @@
     <string name="cd_mute">Toggle sound effects</string>
     <string name="cd_shop">Open wardrobe shop</string>
     <string name="cd_close">Close</string>
-    <string name="weather_clear">CLEAR</string>
-    <string name="weather_mist">MIST</string>
+    <string name="weather_sunny">SUNNY</string>
+    <string name="weather_cloudy">CLOUDY</string>
     <string name="weather_rain">RAIN</string>
+    <string name="weather_snow">SNOW</string>
     <string name="weather_storm">STORM</string>
     <string name="weather_solar">STARDUST</string>
     <string name="weather_aurora">AURORA</string>

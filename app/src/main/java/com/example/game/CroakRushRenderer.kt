@@ -173,18 +173,30 @@ class CroakRushRenderer(
         // 11. Feathered Diving Predator Birds & Rooftop Landing Ring
         drawPredatorBirds()
 
-        // 12. Distant Jagged Storm Lightning Bolt
+        // 11b. Rooftop Smasher Enemies (Bat / Tennis Racket) & Hollywood Paparazzi
+        drawRooftopSmashers()
+        if (engine.worldTheme == WorldTheme.HOLLYWOOD) {
+            drawPaparazzi()
+        }
+
+        // 12. Distant Jagged Storm Lightning Bolt + Active Strike Telegraph/Bolt
         if (engine.lightningFlash > 0.25f) {
             drawLightningBolt()
+        }
+        if (engine.lightningStrike.active) {
+            drawActiveLightningStrike()
         }
 
         // 13. Floating City Motes & Celebratory Burst Particles
         drawMotesAndParticles()
 
-        // 14. Dynamic 3D Rain Streaks & Rooftop Impact Splash Rings
+        // 14. Dynamic 3D Rain Streaks, Splashes & Drifting Snowflakes
         if (engine.rainIntensity > 0.02f) {
             drawRain()
             drawRainSplashes()
+        }
+        if (engine.snowIntensity > 0.02f) {
+            drawSnow()
         }
     }
 
@@ -210,11 +222,13 @@ class CroakRushRenderer(
         GLES20.glUseProgram(streetShader.program)
         GLES20.glUniform3f(streetShader.uCamPos, engine.camPos.x, engine.camPos.y, engine.camPos.z)
         GLES20.glUniform1f(streetShader.uCitySpread, engine.citySpread)
+        GLES20.glUniform1f(streetShader.uCellSpacing, engine.world.cellSpacing)
         GLES20.glUniform1f(streetShader.uWetness, engine.rainIntensity)
         GLES20.glUniform1f(streetShader.uFogDensity, engine.fogDensity)
         GLES20.glUniform3f(streetShader.uFogColor, engine.fogColorR, engine.fogColorG, engine.fogColorB)
         GLES20.glUniform1f(streetShader.uLightning, engine.lightningFlash)
         GLES20.glUniform1f(streetShader.uWorldTheme, engine.worldTheme.ordinal.toFloat())
+        GLES20.glUniform1f(streetShader.uSnow, engine.snowIntensity)
 
         Matrix.setIdentityM(modelMatrix, 0)
         Matrix.translateM(modelMatrix, 0, 0f, -0.5f, 0f)
@@ -234,13 +248,18 @@ class CroakRushRenderer(
         GLES20.glUniform1f(buildingShader.uLightning, engine.lightningFlash)
         GLES20.glUniform1f(buildingShader.uWetness, engine.rainIntensity)
         GLES20.glUniform1f(buildingShader.uWorldTheme, engine.worldTheme.ordinal.toFloat())
+        GLES20.glUniform1f(buildingShader.uSnow, engine.snowIntensity)
 
         val buildings = engine.world.buildings
-        for (i in 0 until buildings.size) {
-            val b = buildings[i]
+        val theme = engine.worldTheme
+        val isMoon = theme == WorldTheme.MOON
+        val isValhalla = theme == WorldTheme.VALHALLA
+        val t = engine.elapsedTime
+
+        fun drawBuildingBlock(mesh: Mesh, cx: Float, cy: Float, cz: Float, sx: Float, sy: Float, sz: Float, b: Building) {
             Matrix.setIdentityM(modelMatrix, 0)
-            Matrix.translateM(modelMatrix, 0, b.centerX, b.height * 0.5f, b.centerZ)
-            Matrix.scaleM(modelMatrix, 0, b.halfW * 2f, b.height, b.halfD * 2f)
+            Matrix.translateM(modelMatrix, 0, cx, cy, cz)
+            Matrix.scaleM(modelMatrix, 0, sx, sy, sz)
             Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
             GLES20.glUniformMatrix4fv(buildingShader.uModel, 1, false, modelMatrix, 0)
             GLES20.glUniformMatrix4fv(buildingShader.uMvp, 1, false, mvpMatrix, 0)
@@ -249,50 +268,367 @@ class CroakRushRenderer(
             GLES20.glUniform1f(buildingShader.uSeed, b.windowSeed)
             GLES20.glUniform1f(buildingShader.uWindowScale, if (b.isPlayable) 1.0f else 0.78f)
             GLES20.glUniform1f(buildingShader.uHeight, b.height)
-            boxMesh.draw(buildingShader.aPos, buildingShader.aNormal)
+            mesh.draw(buildingShader.aPos, buildingShader.aNormal)
         }
 
-        // Architectural concrete parapet coping walls around every playable rooftop
+        for (i in 0 until buildings.size) {
+            val b = buildings[i]
+            if (isMoon) {
+                if (!b.isPlayable) {
+                    // Distant pedestal lunar bio-domes & radar towers (no tall urban skyscrapers!)
+                    val pedH = b.height * 0.62f
+                    drawBuildingBlock(cylMesh, b.centerX, pedH * 0.5f, b.centerZ, b.halfW * 0.42f, pedH, b.halfD * 0.42f, b)
+                    val rimH = b.height * 0.38f
+                    drawBuildingBlock(cylMesh, b.centerX, pedH + rimH * 0.5f, b.centerZ, b.halfW * 1.15f, rimH, b.halfD * 1.15f, b)
+                } else {
+                    when (b.styleVariant) {
+                        1, 4 -> {
+                            // Pedestal Mushroom Geodesic Bio-Dome Station: central white column + wide upper saucer deck!
+                            val pedH = b.height * 0.54f
+                            val deckH = b.height - pedH
+                            drawBuildingBlock(cylMesh, b.centerX, pedH * 0.5f, b.centerZ, b.halfW * 0.44f, pedH, b.halfD * 0.44f, b)
+                            drawBuildingBlock(cylMesh, b.centerX, pedH + deckH * 0.5f, b.centerZ, b.halfW * 1.08f, deckH, b.halfD * 1.08f, b)
+                        }
+                        0, 3 -> {
+                            // Cantilevered Mid-Century Retro Moon Outpost: recessed lower base + overhanging upper panoramic pod!
+                            val lowerH = b.height * 0.45f
+                            val upperH = b.height - lowerH
+                            drawBuildingBlock(boxMesh, b.centerX, lowerH * 0.5f, b.centerZ, b.halfW * 1.56f, lowerH, b.halfD * 1.56f, b)
+                            drawBuildingBlock(boxMesh, b.centerX, lowerH + upperH * 0.5f, b.centerZ, b.halfW * 2.0f, upperH, b.halfD * 2.0f, b)
+                        }
+                        else -> {
+                            // Sleek low-slung curved observatory lab corridor
+                            drawBuildingBlock(boxMesh, b.centerX, b.height * 0.5f, b.centerZ, b.halfW * 2f, b.height, b.halfD * 2f, b)
+                        }
+                    }
+                }
+            } else {
+                drawBuildingBlock(boxMesh, b.centerX, b.height * 0.5f, b.centerZ, b.halfW * 2f, b.height, b.halfD * 2f, b)
+            }
+        }
+
+        // Architectural sculpted details (Skyscraper parapets, Icelandic Viking stave-halls, Lunar retro/bio-dome structures)
         GLES20.glUseProgram(litShader.program)
         GLES20.glUniform3f(litShader.uCamPos, engine.camPos.x, engine.camPos.y, engine.camPos.z)
         GLES20.glUniform1f(litShader.uAlpha, 1f)
         GLES20.glUniform1f(litShader.uPatternMode, 3f)
-        GLES20.glUniform1f(litShader.uSpecStrength, 0.24f)
-        GLES20.glUniform1f(litShader.uRimStrength, 0.20f)
+        GLES20.glUniform1f(litShader.uSpecStrength, if (isMoon) 0.42f else 0.24f)
+        GLES20.glUniform1f(litShader.uRimStrength, 0.22f)
         GLES20.glUniform3f(litShader.uRimColor, 0.52f, 0.64f, 0.90f)
         bindLitWeather()
 
-        for (i in 0 until engine.world.playableBuildings.size) {
-            val b = engine.world.playableBuildings[i]
-            val pH = 0.52f
-            val pT = 0.42f
-            val pY = b.height + pH * 0.5f - 0.04f
-            val cr = (b.roofColorR * 1.12f).coerceAtMost(1f)
-            val cg = (b.roofColorG * 1.12f).coerceAtMost(1f)
-            val cb = (b.roofColorB * 1.12f).coerceAtMost(1f)
-            drawLitMesh(boxMesh, b.centerX, pY, b.minZ + pT * 0.5f, b.halfW * 2f, pH, pT, cr, cg, cb)
-            drawLitMesh(boxMesh, b.centerX, pY, b.maxZ - pT * 0.5f, b.halfW * 2f, pH, pT, cr, cg, cb)
-            drawLitMesh(boxMesh, b.minX + pT * 0.5f, pY, b.centerZ, pT, pH, b.halfD * 2f - pT * 2f, cr, cg, cb)
-            drawLitMesh(boxMesh, b.maxX - pT * 0.5f, pY, b.centerZ, pT, pH, b.halfD * 2f - pT * 2f, cr, cg, cb)
+        if (!isValhalla && !isMoon) {
+            // Urban skyscraper concrete parapet coping walls (Neo Tokyo & Hollywood)
+            for (i in 0 until engine.world.playableBuildings.size) {
+                val b = engine.world.playableBuildings[i]
+                val pH = 0.52f
+                val pT = 0.42f
+                val pY = b.height + pH * 0.5f - 0.04f
+                val cr = (b.roofColorR * 1.12f).coerceAtMost(1f)
+                val cg = (b.roofColorG * 1.12f).coerceAtMost(1f)
+                val cb = (b.roofColorB * 1.12f).coerceAtMost(1f)
+                drawLitMesh(boxMesh, b.centerX, pY, b.minZ + pT * 0.5f, b.halfW * 2f, pH, pT, cr, cg, cb)
+                drawLitMesh(boxMesh, b.centerX, pY, b.maxZ - pT * 0.5f, b.halfW * 2f, pH, pT, cr, cg, cb)
+                drawLitMesh(boxMesh, b.minX + pT * 0.5f, pY, b.centerZ, pT, pH, b.halfD * 2f - pT * 2f, cr, cg, cb)
+                drawLitMesh(boxMesh, b.maxX - pT * 0.5f, pY, b.centerZ, pT, pH, b.halfD * 2f - pT * 2f, cr, cg, cb)
+            }
+        } else if (isValhalla) {
+            // VALHALLA: 5 Icelandic Viking stave-hall variations inspired by reference photo!
+            val redR = 0.78f; val redG = 0.20f; val redB = 0.14f      // Vivid red-orange carved gable fascia
+            val darkR = 0.13f; val darkG = 0.14f; val darkB = 0.17f   // Charcoal corrugated roof & stave timber
+            val woodR = 0.46f; val woodG = 0.24f; val woodB = 0.12f   // Carved dragon prow wood
+            val stoneR = 0.38f; val stoneG = 0.40f; val stoneB = 0.42f
+            val turfR = 0.30f; val turfG = 0.46f; val turfB = 0.18f
+
+            for (i in 0 until buildings.size) {
+                val b = buildings[i]
+                // Overhanging charcoal eaves + signature crimson-red Nordic fascia trim around roofline!
+                drawLitMesh(boxMesh, b.centerX, b.height - 0.36f, b.centerZ, b.halfW * 2.16f, 0.44f, b.halfD * 2.16f, darkR, darkG, darkB)
+                drawLitMesh(boxMesh, b.centerX, b.height - 0.10f, b.minZ - 0.36f, b.halfW * 2.22f, 0.28f, 0.24f, redR, redG, redB)
+                drawLitMesh(boxMesh, b.centerX, b.height - 0.10f, b.maxZ + 0.36f, b.halfW * 2.22f, 0.28f, 0.24f, redR, redG, redB)
+                drawLitMesh(boxMesh, b.minX - 0.36f, b.height - 0.10f, b.centerZ, 0.24f, 0.28f, b.halfD * 2.22f, redR, redG, redB)
+                drawLitMesh(boxMesh, b.maxX + 0.36f, b.height - 0.10f, b.centerZ, 0.24f, 0.28f, b.halfD * 2.22f, redR, redG, redB)
+
+                if (!b.isPlayable) {
+                    // Distant Icelandic village halls with pitched charcoal roofs & crimson stave spires!
+                    drawLitMesh(coneMesh, b.centerX, b.height + 2.4f, b.centerZ, b.halfW * 0.92f, 4.8f, b.halfD * 0.92f, darkR, darkG, darkB)
+                    drawLitMesh(boxMesh, b.centerX, b.height + 0.35f, b.centerZ, b.halfW * 1.9f, 0.28f, b.halfD * 1.9f, redR, redG, redB)
+                    if (b.styleVariant % 2 == 0) {
+                        drawLitMesh(coneMesh, b.centerX, b.height + 5.8f, b.centerZ, 1.3f, 3.6f, 1.3f, darkR, darkG, darkB)
+                        drawLitMesh(coneMesh, b.centerX, b.height + 7.7f, b.centerZ, 0.32f, 1.1f, 0.32f, woodR, woodG, woodB)
+                    }
+                    continue
+                }
+
+                // Dry-stone cobblestone perimeter garden wall base (low curb around foundation)
+                drawLitMesh(boxMesh, b.centerX, 0.72f, b.maxZ + 0.38f, b.halfW * 2.10f, 1.44f, 0.56f, stoneR, stoneG, stoneB)
+                drawLitMesh(boxMesh, b.centerX, 0.72f, b.minZ - 0.38f, b.halfW * 2.10f, 1.44f, 0.56f, stoneR, stoneG, stoneB)
+
+                when (b.styleVariant) {
+                    0 -> {
+                        // VARIANT 0 (Grand Stave Hall — exact hero match to photo!):
+                        // Multi-tiered stave-church cupola spire positioned at back edge so central roof stays wide open!
+                        val sx = b.centerX + b.halfW * 0.36f
+                        val sz = b.minZ + 2.0f
+                        // Tier 1 charcoal base + crimson fascia + white diamond lattice window + round wooden medallion
+                        drawLitMesh(boxMesh, sx, b.height + 1.35f, sz, 3.3f, 2.7f, 3.3f, darkR, darkG, darkB)
+                        drawLitMesh(boxMesh, sx, b.height + 2.75f, sz, 3.75f, 0.26f, 3.75f, redR, redG, redB)
+                        drawLitMesh(boxMesh, sx, b.height + 1.45f, sz + 1.68f, 0.95f, 1.15f, 0.14f, 0.92f, 0.92f, 0.88f)
+                        drawLitMesh(cylMesh, sx, b.height + 1.95f, sz + 1.74f, 0.44f, 0.16f, 0.44f, woodR, woodG, woodB, rotX = 90f)
+                        // Tier 2 narrower stave belfry + steep pyramidal charcoal spire + dragon finial
+                        drawLitMesh(boxMesh, sx, b.height + 3.65f, sz, 2.05f, 1.75f, 2.05f, darkR, darkG, darkB)
+                        drawLitMesh(boxMesh, sx, b.height + 4.55f, sz, 2.45f, 0.22f, 2.45f, redR, redG, redB)
+                        drawLitMesh(coneMesh, sx, b.height + 6.45f, sz, 1.55f, 3.6f, 1.55f, darkR, darkG, darkB)
+                        drawLitMesh(coneMesh, sx, b.height + 8.55f, sz, 0.28f, 1.15f, 0.28f, woodR, woodG, woodB)
+                        // Sweeping curved dragon-head prows at opposite corners + carved ring-crest beam!
+                        drawLitMesh(boxMesh, b.minX - 0.55f, b.height + 0.95f, b.minZ - 0.55f, 0.36f, 2.2f, 0.36f, woodR, woodG, woodB, rotY = 45f, rotZ = 28f)
+                        drawLitMesh(coneMesh, b.minX - 0.95f, b.height + 2.05f, b.minZ - 0.95f, 0.34f, 0.85f, 0.34f, redR, redG, redB, rotY = 45f, rotZ = 42f)
+                        drawLitMesh(boxMesh, b.maxX + 0.55f, b.height + 0.95f, b.maxZ + 0.55f, 0.36f, 2.2f, 0.36f, woodR, woodG, woodB, rotY = 45f, rotZ = -28f)
+                        drawLitMesh(coneMesh, b.maxX + 0.95f, b.height + 2.05f, b.maxZ + 0.95f, 0.34f, 0.85f, 0.34f, redR, redG, redB, rotY = 45f, rotZ = -42f)
+                        for (ri in -2..2) {
+                            drawLitMesh(cylMesh, b.centerX + ri * 1.45f, b.height + 0.34f, b.minZ + 0.24f, 0.32f, 0.14f, 0.32f, woodR, woodG, woodB, rotX = 90f)
+                        }
+                    }
+                    1 -> {
+                        // VARIANT 1 (Turf-Roof Viking Longhouse — left annex of photo!):
+                        // Lush green-gold mossy sod roof curb & stone edging + timber gable dormer + Norse totem!
+                        drawLitMesh(boxMesh, b.centerX, b.height + 0.16f, b.minZ + 0.55f, b.halfW * 2.04f, 0.36f, 1.15f, turfR, turfG, turfB)
+                        drawLitMesh(boxMesh, b.centerX, b.height + 0.16f, b.maxZ - 0.55f, b.halfW * 2.04f, 0.36f, 1.15f, turfR, turfG, turfB)
+                        drawLitMesh(boxMesh, b.minX + 0.55f, b.height + 0.16f, b.centerZ, 1.15f, 0.36f, b.halfD * 1.85f, turfR, turfG, turfB)
+                        drawLitMesh(boxMesh, b.maxX - 0.55f, b.height + 0.16f, b.centerZ, 1.15f, 0.36f, b.halfD * 1.85f, turfR, turfG, turfB)
+                        // Small charcoal & crimson gable dormer hut on corner
+                        val dx = b.minX + 2.1f
+                        val dz = b.minZ + 2.0f
+                        drawLitMesh(boxMesh, dx, b.height + 1.0f, dz, 2.5f, 1.9f, 2.5f, darkR, darkG, darkB)
+                        drawLitMesh(coneMesh, dx, b.height + 2.85f, dz, 1.9f, 1.9f, 1.9f, turfR * 0.92f, turfG * 0.95f, turfB)
+                        drawLitMesh(boxMesh, dx, b.height + 1.98f, dz + 1.28f, 2.7f, 0.22f, 0.18f, redR, redG, redB)
+                        drawLitMesh(boxMesh, dx, b.height + 1.0f, dz + 1.28f, 0.78f, 0.92f, 0.12f, 0.92f, 0.92f, 0.88f)
+                    }
+                    2 -> {
+                        // VARIANT 2 (Twin-Gable Mead Hall with Norse shield wall & dragon prows!)
+                        val gy = b.height + 0.95f
+                        drawLitMesh(coneMesh, b.centerX, gy + 0.4f, b.minZ + 1.25f, 2.4f, 2.6f, 1.6f, darkR, darkG, darkB)
+                        drawLitMesh(boxMesh, b.centerX, b.height + 0.22f, b.minZ + 0.25f, 4.4f, 0.26f, 0.26f, redR, redG, redB)
+                        drawLitMesh(coneMesh, b.centerX, gy + 0.4f, b.maxZ - 1.25f, 2.4f, 2.6f, 1.6f, darkR, darkG, darkB)
+                        drawLitMesh(boxMesh, b.centerX, b.height + 0.22f, b.maxZ - 0.25f, 4.4f, 0.26f, 0.26f, redR, redG, redB)
+                        // Sweeping dragon prows at the twin peaks
+                        drawLitMesh(coneMesh, b.centerX, b.height + 2.95f, b.minZ + 1.15f, 0.30f, 1.05f, 0.30f, woodR, woodG, woodB, rotX = -26f)
+                        drawLitMesh(coneMesh, b.centerX, b.height + 2.95f, b.maxZ - 1.15f, 0.30f, 1.05f, 0.30f, woodR, woodG, woodB, rotX = 26f)
+                        // Round painted Norse shields hung along upper timber walls
+                        for (si in -1..1) {
+                            val sx = b.centerX + si * (b.halfW * 0.52f)
+                            val sr = if (si == 0) redR else 0.18f
+                            val sg = if (si == 0) redG else 0.44f
+                            val sb = if (si == 0) redB else 0.62f
+                            drawLitMesh(cylMesh, sx, b.height - 1.6f, b.maxZ + 0.16f, 0.72f, 0.16f, 0.72f, sr, sg, sb, rotX = 90f)
+                            drawLitMesh(sphereMesh, sx, b.height - 1.6f, b.maxZ + 0.26f, 0.22f, 0.22f, 0.14f, 0.88f, 0.72f, 0.26f)
+                            drawLitMesh(cylMesh, sx, b.height - 1.6f, b.minZ - 0.16f, 0.72f, 0.16f, 0.72f, sr, sg, sb, rotX = 90f)
+                        }
+                    }
+                    3 -> {
+                        // VARIANT 3 (Village Rowhouse Gables — repeating triangular dormers from right side of photo!)
+                        for (di in -1..1) {
+                            val dx = b.centerX + di * (b.halfW * 0.58f)
+                            val dz = b.minZ + 1.15f
+                            drawLitMesh(boxMesh, dx, b.height + 0.75f, dz, 1.75f, 1.5f, 1.75f, darkR, darkG, darkB)
+                            drawLitMesh(coneMesh, dx, b.height + 2.15f, dz, 1.45f, 1.45f, 1.45f, darkR, darkG, darkB)
+                            drawLitMesh(boxMesh, dx, b.height + 1.52f, dz + 0.90f, 1.95f, 0.18f, 0.14f, redR, redG, redB)
+                            drawLitMesh(boxMesh, dx, b.height + 0.72f, dz + 0.90f, 0.66f, 0.76f, 0.10f, 0.92f, 0.92f, 0.88f)
+                        }
+                    }
+                    else -> {
+                        // VARIANT 4 (Nordic Watch-Keep with stone Viking statue & pine tree inspired by photo!)
+                        // Corner stave watchtower
+                        val tx = b.maxX - 1.75f
+                        val tz = b.minZ + 1.75f
+                        drawLitMesh(boxMesh, tx, b.height + 1.8f, tz, 2.4f, 3.6f, 2.4f, darkR, darkG, darkB)
+                        drawLitMesh(boxMesh, tx, b.height + 3.65f, tz, 2.8f, 0.24f, 2.8f, redR, redG, redB)
+                        drawLitMesh(coneMesh, tx, b.height + 5.2f, tz, 1.75f, 2.9f, 1.75f, darkR, darkG, darkB)
+                        // Sculpted mossy-gray Viking warrior statue on cobble plinth at front-left ground corner!
+                        val vx = b.minX - 1.55f
+                        val vz = b.maxZ + 1.45f
+                        drawLitMesh(boxMesh, vx, 0.65f, vz, 1.45f, 1.3f, 1.45f, stoneR, stoneG, stoneB)
+                        drawLitMesh(boxMesh, vx, 2.15f, vz, 0.86f, 1.7f, 0.64f, 0.44f, 0.49f, 0.46f)
+                        drawLitMesh(sphereMesh, vx, 3.25f, vz, 0.36f, 0.38f, 0.36f, 0.46f, 0.51f, 0.48f)
+                        drawLitMesh(coneMesh, vx, 3.68f, vz, 0.38f, 0.56f, 0.38f, 0.42f, 0.46f, 0.44f)
+                        // Dark Nordic pine tree beside opposite ground corner!
+                        val px = b.maxX + 1.65f
+                        val pz = b.maxZ + 1.45f
+                        drawLitMesh(cylMesh, px, 1.6f, pz, 0.24f, 3.2f, 0.24f, 0.26f, 0.16f, 0.10f)
+                        drawLitMesh(coneMesh, px, 3.2f, pz, 1.65f, 2.6f, 1.65f, 0.11f, 0.26f, 0.14f)
+                        drawLitMesh(coneMesh, px, 4.7f, pz, 1.25f, 2.3f, 1.25f, 0.12f, 0.30f, 0.15f)
+                        drawLitMesh(coneMesh, px, 6.0f, pz, 0.82f, 1.9f, 0.82f, 0.14f, 0.34f, 0.17f)
+                    }
+                }
+            }
+        } else if (isMoon) {
+            // LUNAR CITY: 5 variations inspired by BOTH uploaded Lunar images!
+            // (Retro mid-century cantilevered moon outposts with exterior stairs + Pedestal geodesic bio-domes + Curved labs + Radar dish towers!)
+            val hullW = 0.90f; val hullG = 0.93f; val hullB = 0.91f
+            val tealR = 0.26f; val tealG = 0.48f; val tealB = 0.56f
+            val silverR = 0.72f; val silverG = 0.77f; val silverB = 0.84f
+
+            for (i in 0 until buildings.size) {
+                val b = buildings[i]
+                if (!b.isPlayable) {
+                    // Distant pedestal lunar bio-domes & tall radar dish towers across the moonscape!
+                    val rimY = b.height * 0.62f
+                    // 4 hanging cylindrical fuel/cryo pods under the saucer rim
+                    for (pi in 0 until 4) {
+                        val a = pi * (PI * 0.5).toFloat() + 0.4f
+                        val px = b.centerX + cos(a) * (b.halfW * 0.84f)
+                        val pz = b.centerZ + sin(a) * (b.halfD * 0.84f)
+                        drawLitMesh(cylMesh, px, rimY - 1.2f, pz, 0.95f, 2.4f, 0.95f, hullW, hullG, hullB)
+                        drawLitMesh(sphereMesh, px, rimY - 2.35f, pz, 0.95f, 0.65f, 0.95f, silverR, silverG, silverB)
+                    }
+                    // Alternating tall parabolic radar dish mast on every 3rd distant station
+                    if (b.styleVariant == 3) {
+                        drawLitMesh(cylMesh, b.centerX, b.height + 2.8f, b.centerZ, 0.65f, 5.6f, 0.65f, silverR, silverG, silverB)
+                        drawLitMesh(coneMesh, b.centerX, b.height + 6.2f, b.centerZ, 3.2f, 1.5f, 3.2f, hullW, hullG, hullB, rotY = t * 14f + i * 40f, rotX = 28f)
+                    }
+                    continue
+                }
+
+                when (b.styleVariant) {
+                    0 -> {
+                        // VARIANT 0 (Mid-Century Retro Cantilevered Moon Outpost — exact match to Image 1!):
+                        // Bold cream-white cantilevered upper fascia border + diagonal metal staircase + white comm mast + roof hatch!
+                        val upperMidY = b.height * 0.73f
+                        val upperH = b.height * 0.54f
+                        drawLitMesh(boxMesh, b.centerX, b.height - 0.16f, b.centerZ, b.halfW * 2.12f, 0.34f, b.halfD * 2.12f, hullW, hullG, hullB)
+                        drawLitMesh(boxMesh, b.centerX, b.height * 0.46f, b.centerZ, b.halfW * 2.12f, 0.32f, b.halfD * 2.12f, hullW, hullG, hullB)
+                        // Rounded corner bevel posts framing the panoramic window wrap
+                        for (sx in floatArrayOf(-1f, 1f)) {
+                            for (sz in floatArrayOf(-1f, 1f)) {
+                                drawLitMesh(cylMesh, b.centerX + sx * b.halfW, upperMidY, b.centerZ + sz * b.halfD, 0.36f, upperH, 0.36f, hullW, hullG, hullB)
+                            }
+                        }
+                        // Diagonal exterior lunar metal staircase with white safety handrail (from ground up to upper deck!)
+                        val stairX = b.minX - 1.35f
+                        val stairZ = b.maxZ - 1.2f
+                        val stairLen = b.height * 0.68f
+                        drawLitMesh(boxMesh, stairX, b.height * 0.24f, stairZ + 1.4f, 1.25f, 0.24f, stairLen, tealR, tealG, tealB, rotX = 36f)
+                        drawLitMesh(boxMesh, stairX - 0.62f, b.height * 0.34f, stairZ + 1.4f, 0.08f, 0.10f, stairLen, hullW, hullG, hullB, rotX = 36f)
+                        drawLitMesh(boxMesh, stairX + 0.62f, b.height * 0.34f, stairZ + 1.4f, 0.08f, 0.10f, stairLen, hullW, hullG, hullB, rotX = 36f)
+                        // Rooftop rounded white hatch cupola & vertical retro comms spire
+                        drawLitMesh(cylMesh, b.centerX + b.halfW * 0.36f, b.height + 0.36f, b.minZ + 1.9f, 1.45f, 0.72f, 1.45f, hullW, hullG, hullB)
+                        drawLitMesh(cylMesh, b.minX + 1.7f, b.height + 2.4f, b.minZ + 1.7f, 0.24f, 4.8f, 0.24f, hullW, hullG, hullB)
+                    }
+                    1 -> {
+                        // VARIANT 1 (Pedestal Geodesic Bio-Dome Station — exact match to Image 2!):
+                        // Ribbed circular white collar + 4 hanging under-rim cylindrical cryo pods + corner geodesic dome ring!
+                        val underY = b.height * 0.52f
+                        drawLitMesh(cylMesh, b.centerX, b.height - 0.18f, b.centerZ, b.halfW * 1.14f, 0.38f, b.halfD * 1.14f, hullW, hullG, hullB)
+                        drawLitMesh(cylMesh, b.centerX, underY, b.centerZ, b.halfW * 1.10f, 0.42f, b.halfD * 1.10f, silverR, silverG, silverB)
+                        // 4 hanging cylindrical white cryo-fuel pods beneath the saucer rim
+                        for (pi in 0 until 4) {
+                            val a = pi * (PI * 0.5).toFloat() + 0.785f
+                            val px = b.centerX + cos(a) * (b.halfW * 0.86f)
+                            val pz = b.centerZ + sin(a) * (b.halfD * 0.86f)
+                            drawLitMesh(cylMesh, px, underY - 1.05f, pz, 0.82f, 2.1f, 0.82f, hullW, hullG, hullB)
+                            drawLitMesh(sphereMesh, px, underY - 2.05f, pz, 0.82f, 0.52f, 0.82f, silverR, silverG, silverB)
+                        }
+                        // Compact raised geodesic observatory dome collar at back corner (keeps center clear!)
+                        val dx = b.centerX - b.halfW * 0.32f
+                        val dz = b.minZ + 2.3f
+                        drawLitMesh(cylMesh, dx, b.height + 0.32f, dz, 2.15f, 0.64f, 2.15f, hullW, hullG, hullB)
+                    }
+                    2 -> {
+                        // VARIANT 2 (Curved Low-Slung Observatory Lab Corridor — Image 2 foreground!):
+                        // Rounded cylindrical end-caps + sleek white roof cornice + twin side pressurized cryo-tanks!
+                        drawLitMesh(cylMesh, b.minX, b.height * 0.5f, b.centerZ, b.halfD * 0.96f, b.height, b.halfD * 0.96f, hullW * 0.95f, hullG * 0.96f, hullB * 0.98f)
+                        drawLitMesh(cylMesh, b.maxX, b.height * 0.5f, b.centerZ, b.halfD * 0.96f, b.height, b.halfD * 0.96f, hullW * 0.95f, hullG * 0.96f, hullB * 0.98f)
+                        drawLitMesh(boxMesh, b.centerX, b.height - 0.14f, b.centerZ, b.halfW * 2.08f, 0.32f, b.halfD * 2.08f, hullW, hullG, hullB)
+                        drawLitMesh(boxMesh, b.centerX, 0.35f, b.centerZ, b.halfW * 2.08f, 0.70f, b.halfD * 2.08f, silverR, silverG, silverB)
+                        // Rooftop docking hatch
+                        drawLitMesh(cylMesh, b.centerX, b.height + 0.18f, b.minZ + 1.8f, 1.35f, 0.36f, 1.35f, silverR, silverG, silverB)
+                    }
+                    3 -> {
+                        // VARIANT 3 (Retro Cantilevered Outpost + Tall Pedestal Parabolic Radar Dish Tower — Image 1 & Image 2 right!)
+                        drawLitMesh(boxMesh, b.centerX, b.height - 0.16f, b.centerZ, b.halfW * 2.12f, 0.34f, b.halfD * 2.12f, hullW, hullG, hullB)
+                        drawLitMesh(boxMesh, b.centerX, b.height * 0.46f, b.centerZ, b.halfW * 2.12f, 0.32f, b.halfD * 2.12f, tealR, tealG, tealB)
+                        // Tall pedestal radar dish tower at back-right corner
+                        val rx = b.maxX - 1.6f
+                        val rz = b.minZ + 1.6f
+                        val dishYaw = t * 22f + i * 55f
+                        drawLitMesh(cylMesh, rx, b.height + 2.4f, rz, 0.44f, 4.8f, 0.44f, silverR, silverG, silverB)
+                        drawLitMesh(coneMesh, rx, b.height + 5.15f, rz, 2.35f, 1.15f, 2.35f, hullW, hullG, hullB, rotY = dishYaw, rotX = 32f)
+                        drawLitMesh(cylMesh, rx, b.height + 5.65f, rz, 0.12f, 1.25f, 0.12f, tealR, tealG, tealB, rotY = dishYaw, rotX = 32f)
+                    }
+                    else -> {
+                        // VARIANT 4 (Elevated Mushroom Twin-Pod Outpost — Image 2!)
+                        val underY = b.height * 0.54f
+                        drawLitMesh(cylMesh, b.centerX, b.height - 0.16f, b.centerZ, b.halfW * 1.15f, 0.36f, b.halfD * 1.15f, hullW, hullG, hullB)
+                        for (pi in 0 until 4) {
+                            val a = pi * (PI * 0.5).toFloat()
+                            val px = b.centerX + cos(a) * (b.halfW * 0.88f)
+                            val pz = b.centerZ + sin(a) * (b.halfD * 0.88f)
+                            drawLitMesh(cylMesh, px, underY - 0.9f, pz, 0.74f, 1.9f, 0.74f, hullW, hullG, hullB)
+                        }
+                        // Twin silver pressurized cargo canisters along back roof edge
+                        drawLitMesh(cylMesh, b.centerX - 1.4f, b.height + 0.52f, b.minZ + 1.4f, 0.55f, 2.2f, 0.55f, silverR, silverG, silverB, rotZ = 90f)
+                        drawLitMesh(cylMesh, b.centerX + 1.4f, b.height + 0.52f, b.minZ + 1.4f, 0.55f, 2.2f, 0.55f, silverR, silverG, silverB, rotZ = 90f)
+                    }
+                }
+            }
         }
 
-        // Crisp rooftop neon edge trim perched cleanly on the parapet coping lip
+        // Emissive rooftop trim + translucent Geodesic Glass Domes & Retro Planet Lamps on Lunar City!
         GLES20.glUseProgram(emissiveShader.program)
         for (i in 0 until engine.world.playableBuildings.size) {
             val b = engine.world.playableBuildings[i]
             val rgb = engine.world.getAccentRgb(b.accentColorIndex)
             val isFlyBuilding = (b.id == engine.fly.buildingId)
-            val r = if (isFlyBuilding) 1.0f else rgb[0]
-            val g = if (isFlyBuilding) 0.88f else rgb[1]
-            val bl = if (isFlyBuilding) 0.12f else rgb[2]
-            val thick = if (isFlyBuilding) 0.30f else 0.16f
-            val trimY = b.height + 0.52f
-            val a = if (isFlyBuilding) 0.96f else if (b.accentColorIndex >= 0) 0.82f else 0.35f
+
+            // On Valhalla, keep authentic wooden look and only light up the target fly hall in radiant gold!
+            if (isValhalla && !isFlyBuilding) continue
+
+            val r = if (isFlyBuilding) 1.0f else if (isMoon) 0.42f else rgb[0]
+            val g = if (isFlyBuilding) 0.88f else if (isMoon) 0.92f else rgb[1]
+            val bl = if (isFlyBuilding) 0.12f else if (isMoon) 1.0f else rgb[2]
+            val thick = if (isFlyBuilding) 0.30f else if (isMoon) 0.12f else 0.16f
+            val trimY = b.height + (if (isValhalla || isMoon) 0.14f else 0.52f)
+            val a = if (isFlyBuilding) 0.96f else if (isMoon) 0.45f else if (b.accentColorIndex >= 0) 0.82f else 0.35f
 
             drawEmissiveBox(b.centerX, trimY, b.minZ + 0.08f, b.halfW * 2f + thick, thick * 0.65f, thick, r, g, bl, a)
             drawEmissiveBox(b.centerX, trimY, b.maxZ - 0.08f, b.halfW * 2f + thick, thick * 0.65f, thick, r, g, bl, a)
             drawEmissiveBox(b.minX + 0.08f, trimY, b.centerZ, thick, thick * 0.65f, b.halfD * 2f + thick, r, g, bl, a)
             drawEmissiveBox(b.maxX - 0.08f, trimY, b.centerZ, thick, thick * 0.65f, b.halfD * 2f + thick, r, g, bl, a)
+        }
+
+        // Geodesic glass domes (Image 2) & warm planet-bay lamps (Image 1) on Lunar City!
+        if (isMoon) {
+            GLES20.glEnable(GLES20.GL_BLEND)
+            GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+            GLES20.glDepthMask(false)
+            for (i in 0 until buildings.size) {
+                val b = buildings[i]
+                if (!b.isPlayable) {
+                    // Distant dramatic geodesic glass bio-domes crowning the pedestal stations!
+                    if (b.styleVariant != 3) {
+                        val dr = b.halfW * 0.96f
+                        drawEmissiveSphere(b.centerX, b.height + dr * 0.12f, b.centerZ, dr, 0.58f, 0.84f, 0.96f, 0.34f)
+                        drawEmissiveRing(b.centerX, b.height + 0.18f, b.centerZ, dr * 1.02f, 0f, 0f, 0.86f, 0.92f, 0.98f, 0.72f)
+                        drawEmissiveRing(b.centerX, b.height + dr * 0.12f, b.centerZ, dr * 1.01f, 90f, 0f, 0.86f, 0.92f, 0.98f, 0.55f)
+                        drawEmissiveRing(b.centerX, b.height + dr * 0.12f, b.centerZ, dr * 1.01f, 90f, 60f, 0.86f, 0.92f, 0.98f, 0.55f)
+                        drawEmissiveRing(b.centerX, b.height + dr * 0.12f, b.centerZ, dr * 1.01f, 90f, 120f, 0.86f, 0.92f, 0.98f, 0.55f)
+                    }
+                } else if (b.styleVariant == 1) {
+                    // Playable Variant 1 corner geodesic glass dome with silver lattice rings!
+                    val dx = b.centerX - b.halfW * 0.32f
+                    val dz = b.minZ + 2.3f
+                    val dy = b.height + 0.55f
+                    drawEmissiveSphere(dx, dy, dz, 2.0f, 0.58f, 0.86f, 0.98f, 0.36f)
+                    drawEmissiveRing(dx, dy, dz, 2.04f, 0f, 0f, 0.88f, 0.94f, 1.0f, 0.78f)
+                    drawEmissiveRing(dx, dy, dz, 2.02f, 90f, 0f, 0.88f, 0.94f, 1.0f, 0.62f)
+                    drawEmissiveRing(dx, dy, dz, 2.02f, 90f, 90f, 0.88f, 0.94f, 1.0f, 0.62f)
+                } else if (b.styleVariant == 0) {
+                    // Playable Variant 0 glowing retro ringed-planet orb visible in side bay (Ref Image 1!)
+                    drawEmissiveSphere(b.maxX + 0.12f, b.height * 0.72f, b.centerZ, 0.86f, 1.0f, 0.76f, 0.44f, 0.90f)
+                }
+            }
+            GLES20.glDepthMask(true)
+            GLES20.glDisable(GLES20.GL_BLEND)
         }
     }
 
@@ -415,6 +751,35 @@ class CroakRushRenderer(
                     drawLitMesh(cylMesh, p.x, p.y + 0.65f, p.z, 0.46f, 1.3f, 0.46f, 0.24f, 0.26f, 0.30f)
                     drawLitMesh(cylMesh, p.x, p.y + 1.42f, p.z, 0.72f, 0.38f, 0.72f, 0.78f, 0.60f, 0.22f)
                 }
+                PropType.MOVIE_BILLBOARD -> {
+                    // Giant golden-framed Hollywood cinema billboard with sturdy steel supports
+                    drawLitMesh(boxMesh, p.x, p.y, p.z, p.w + 0.55f, p.h + 0.55f, p.d, 0.16f, 0.12f, 0.16f, p.rotY)
+                    drawLitMesh(boxMesh, p.x, p.y + p.h * 0.5f + 0.24f, p.z, p.w + 0.75f, 0.24f, p.d + 0.20f, 0.88f, 0.68f, 0.22f, p.rotY)
+                    drawLitMesh(boxMesh, p.x, p.y - p.h * 0.5f - 0.24f, p.z, p.w + 0.75f, 0.24f, p.d + 0.20f, 0.88f, 0.68f, 0.22f, p.rotY)
+                    val legOffset = p.w * 0.34f
+                    val ox = if (p.rotY == 0f) legOffset else 0f
+                    val oz = if (p.rotY == 0f) 0f else legOffset
+                    drawLitMesh(cylMesh, p.x - ox, p.y - p.h * 0.5f - 0.85f, p.z - oz, 0.14f, 1.8f, 0.14f, 0.24f, 0.22f, 0.26f)
+                    drawLitMesh(cylMesh, p.x + ox, p.y - p.h * 0.5f - 0.85f, p.z + oz, 0.14f, 1.8f, 0.14f, 0.24f, 0.22f, 0.26f)
+                }
+                PropType.SPOTLIGHT -> {
+                    // Hollywood premiere brass searchlight rig
+                    drawLitMesh(cylMesh, p.x, p.y + 0.35f, p.z, 0.62f, 0.7f, 0.62f, 0.20f, 0.20f, 0.24f)
+                    drawLitMesh(cylMesh, p.x, p.y + 1.05f, p.z, 0.48f, 0.9f, 0.48f, 0.84f, 0.68f, 0.24f)
+                }
+                PropType.SOLAR_ARRAY -> {
+                    // Space station truss strut + twin photovoltaic wing panels
+                    drawLitMesh(boxMesh, p.x, p.y, p.z, p.w, p.h, p.d, 0.10f, 0.24f, 0.56f, p.rotY)
+                    drawLitMesh(boxMesh, p.x, p.y + 0.10f, p.z, p.w + 0.18f, 0.08f, 0.18f, 0.74f, 0.80f, 0.88f, p.rotY)
+                    drawLitMesh(boxMesh, p.x, p.y + 0.10f, p.z, 0.18f, 0.08f, p.d + 0.12f, 0.74f, 0.80f, 0.88f, p.rotY)
+                }
+                PropType.SAT_DISH -> {
+                    // Orbital communications dish rotating gently
+                    val dishRot = p.rotY + t * 28f
+                    drawLitMesh(cylMesh, p.x, p.y + 0.8f, p.z, 0.26f, 1.6f, 0.26f, 0.56f, 0.62f, 0.70f)
+                    drawLitMesh(coneMesh, p.x, p.y + 1.85f, p.z, 1.2f, 0.75f, 1.2f, 0.84f, 0.88f, 0.96f, dishRot)
+                    drawLitMesh(cylMesh, p.x, p.y + 2.35f, p.z, 0.08f, 0.9f, 0.08f, 0.42f, 0.48f, 0.58f)
+                }
             }
         }
 
@@ -465,6 +830,50 @@ class CroakRushRenderer(
                     drawEmissiveSphere(p.x, p.y + 1.85f, p.z, 0.52f * flicker, 0.28f, 1.0f, 0.72f, 0.92f)
                     drawGlowHalo(p.x, p.y + 2.0f, p.z, 3.2f * flicker, 0.22f, 0.96f, 0.68f, 0.44f)
                 }
+                PropType.MOVIE_BILLBOARD -> {
+                    // Glowing movie poster canvas + animated marquee bulb chase!
+                    drawEmissiveBox(p.x, p.y, p.z, p.w, p.h, p.d + 0.10f, p.accentR, p.accentG, p.accentB, 0.94f, p.rotY)
+                    drawEmissiveBox(p.x, p.y + p.h * 0.18f, p.z, p.w * 0.82f, p.h * 0.24f, p.d + 0.16f, 1.0f, 0.96f, 0.82f, 0.92f, p.rotY)
+                    drawEmissiveBox(p.x, p.y - p.h * 0.26f, p.z, p.w * 0.68f, p.h * 0.14f, p.d + 0.16f, 0.12f, 0.08f, 0.14f, 0.90f, p.rotY)
+                    for (bi in -3..3) {
+                        val chase = 0.45f + 0.55f * sin(t * 7.5f + bi * 0.9f)
+                        val bx = p.x + if (p.rotY == 0f) bi * (p.w * 0.13f) else 0f
+                        val bz = p.z + if (p.rotY == 0f) 0f else bi * (p.w * 0.13f)
+                        drawEmissiveSphere(bx, p.y + p.h * 0.5f + 0.26f, bz, 0.14f, 1.0f, 0.90f, 0.42f, chase)
+                        drawEmissiveSphere(bx, p.y - p.h * 0.5f - 0.26f, bz, 0.14f, 1.0f, 0.90f, 0.42f, chase)
+                    }
+                    drawGlowHalo(p.x, p.y - p.h * 0.5f - 1.2f, p.z, p.w * 1.25f, 1.0f, 0.78f, 0.34f, 0.32f)
+                }
+                PropType.SPOTLIGHT -> {
+                    // Sweeping dramatic golden Hollywood premiere sky beam!
+                    GLES20.glEnable(GLES20.GL_BLEND)
+                    GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
+                    GLES20.glDepthMask(false)
+                    GLES20.glDisable(GLES20.GL_CULL_FACE)
+                    val sweepX = sin(t * 0.85f + p.rotY) * 24f
+                    val sweepZ = cos(t * 0.65f + p.rotY) * 18f
+                    Matrix.setIdentityM(modelMatrix, 0)
+                    Matrix.translateM(modelMatrix, 0, p.x, p.y + 1.3f, p.z)
+                    Matrix.rotateM(modelMatrix, 0, sweepX, 0f, 0f, 1f)
+                    Matrix.rotateM(modelMatrix, 0, sweepZ, 1f, 0f, 0f)
+                    Matrix.scaleM(modelMatrix, 0, 1.45f, 52f, 1.45f)
+                    Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
+                    GLES20.glUniformMatrix4fv(emissiveShader.uMvp, 1, false, mvpMatrix, 0)
+                    GLES20.glUniform3f(emissiveShader.uColor, 1.0f, 0.92f, 0.58f)
+                    GLES20.glUniform1f(emissiveShader.uAlpha, 0.16f)
+                    GLES20.glUniform1f(emissiveShader.uFadeV, 1f)
+                    beaconTubeMesh.draw(emissiveShader.aPos, -1, emissiveShader.aUv)
+                    GLES20.glEnable(GLES20.GL_CULL_FACE)
+                    GLES20.glDepthMask(true)
+                    GLES20.glDisable(GLES20.GL_BLEND)
+                }
+                PropType.SOLAR_ARRAY -> {
+                    drawEmissiveBox(p.x, p.y + 0.04f, p.z, p.w * 0.94f, 0.04f, p.d * 0.90f, 0.18f, 0.78f, 1.0f, 0.30f, p.rotY)
+                }
+                PropType.SAT_DISH -> {
+                    val blink = 0.5f + 0.5f * sin(t * 4.5f + p.x)
+                    drawEmissiveSphere(p.x, p.y + 2.82f, p.z, 0.16f, 0.28f, 0.96f, 1.0f, blink)
+                }
                 else -> Unit
             }
         }
@@ -472,68 +881,137 @@ class CroakRushRenderer(
 
     private fun drawStreetTraffic() {
         val cars = engine.world.cars
+        val theme = engine.worldTheme
+        val t = engine.elapsedTime
 
-        // 1. Solid sculpted 3D painted car bodies & greenhouses
         GLES20.glUseProgram(litShader.program)
         GLES20.glUniform3f(litShader.uCamPos, engine.camPos.x, engine.camPos.y, engine.camPos.z)
         GLES20.glUniform1f(litShader.uAlpha, 1f)
         GLES20.glUniform1f(litShader.uPatternMode, 0f)
-        GLES20.glUniform1f(litShader.uSpecStrength, 0.72f)
+        GLES20.glUniform1f(litShader.uSpecStrength, if (theme == WorldTheme.MOON) 0.65f else 0.45f)
         GLES20.glUniform1f(litShader.uRimStrength, 0.35f)
         GLES20.glUniform3f(litShader.uRimColor, 0.65f, 0.78f, 1.0f)
         bindLitWeather()
 
-        for (i in 0 until cars.size) {
-            val c = cars[i]
-            val rgb = carColors[c.colorIndex % carColors.size]
-            val isX = c.dirX != 0f
-            val bodyW = if (isX) 3.4f else 1.55f
-            val bodyD = if (isX) 1.55f else 3.4f
-            drawLitMesh(boxMesh, c.x, c.y, c.z, bodyW, 0.65f, bodyD, rgb[0], rgb[1], rgb[2])
-            drawLitMesh(
-                boxMesh,
-                c.x - c.dirX * 0.2f, c.y + 0.52f, c.z - c.dirZ * 0.2f,
-                bodyW * 0.56f, 0.52f, bodyD * 0.56f,
-                0.10f, 0.14f, 0.22f
-            )
-        }
+        when (theme) {
+            WorldTheme.VALHALLA -> {
+                // Walking Vikings striding along the runic stone avenues!
+                for (i in 0 until cars.size) {
+                    val c = cars[i]
+                    val yaw = if (c.dirX > 0f) 90f else if (c.dirX < 0f) -90f else if (c.dirZ > 0f) 0f else 180f
+                    val step = sin(t * 5.2f + i * 1.4f)
+                    val bob = abs(step) * 0.14f
+                    val tunicR = if (i % 3 == 0) 0.64f else if (i % 3 == 1) 0.24f else 0.46f
+                    val tunicG = if (i % 3 == 0) 0.18f else if (i % 3 == 1) 0.36f else 0.32f
+                    val tunicB = if (i % 3 == 0) 0.18f else if (i % 3 == 1) 0.48f else 0.20f
+                    // Legs
+                    drawLitMesh(boxMesh, c.x - 0.22f, 0.65f + bob, c.z + step * 0.22f, 0.26f, 0.95f, 0.26f, 0.26f, 0.18f, 0.12f, yaw)
+                    drawLitMesh(boxMesh, c.x + 0.22f, 0.65f + bob, c.z - step * 0.22f, 0.26f, 0.95f, 0.26f, 0.26f, 0.18f, 0.12f, yaw)
+                    // Tunic torso + broad fur shoulders
+                    drawLitMesh(boxMesh, c.x, 1.60f + bob, c.z, 0.95f, 1.15f, 0.56f, tunicR, tunicG, tunicB, yaw)
+                    drawLitMesh(boxMesh, c.x, 2.08f + bob, c.z, 1.18f, 0.32f, 0.68f, 0.54f, 0.46f, 0.38f, yaw)
+                    // Head + horned iron helm!
+                    drawLitMesh(sphereMesh, c.x, 2.52f + bob, c.z, 0.38f, 0.38f, 0.38f, 0.88f, 0.68f, 0.52f, yaw)
+                    drawLitMesh(sphereMesh, c.x, 2.66f + bob, c.z, 0.42f, 0.28f, 0.42f, 0.52f, 0.56f, 0.62f, yaw)
+                    drawLitMesh(coneMesh, c.x - 0.42f, 2.86f + bob, c.z, 0.10f, 0.44f, 0.10f, 0.92f, 0.88f, 0.78f, yaw)
+                    drawLitMesh(coneMesh, c.x + 0.42f, 2.86f + bob, c.z, 0.10f, 0.44f, 0.10f, 0.92f, 0.88f, 0.78f, yaw)
+                    // Round painted shield on left side
+                    drawLitMesh(cylMesh, c.x - 0.58f, 1.55f + bob, c.z, 0.45f, 0.16f, 0.45f, 0.82f, 0.64f, 0.22f, yaw)
+                }
+            }
+            WorldTheme.MOON -> {
+                // Chunky Lunar Moon Buggies bouncing along cyan transit tracks!
+                for (i in 0 until cars.size) {
+                    val c = cars[i]
+                    val isX = c.dirX != 0f
+                    val bounce = abs(sin(t * 6.5f + i)) * 0.10f
+                    val w = if (isX) 3.1f else 1.85f
+                    val d = if (isX) 1.85f else 3.1f
+                    // White/titanium chassis
+                    drawLitMesh(boxMesh, c.x, c.y + 0.15f + bounce, c.z, w, 0.56f, d, 0.82f, 0.86f, 0.94f)
+                    // Gold foil equipment rack + tiny helmeted astro driver
+                    drawLitMesh(boxMesh, c.x - c.dirX * 0.4f, c.y + 0.58f + bounce, c.z - c.dirZ * 0.4f, 0.95f, 0.42f, 0.95f, 0.86f, 0.68f, 0.22f)
+                    drawLitMesh(sphereMesh, c.x + c.dirX * 0.45f, c.y + 0.88f + bounce, c.z + c.dirZ * 0.45f, 0.36f, 0.36f, 0.36f, 0.96f, 0.98f, 1.0f)
+                    // 4 wide dark mesh lunar tires
+                    val ox = if (isX) 1.05f else 0.96f
+                    val oz = if (isX) 0.96f else 1.05f
+                    drawLitMesh(cylMesh, c.x - ox, 0.40f, c.z - oz, 0.42f, 0.48f, 0.42f, 0.16f, 0.18f, 0.22f)
+                    drawLitMesh(cylMesh, c.x + ox, 0.40f, c.z - oz, 0.42f, 0.48f, 0.42f, 0.16f, 0.18f, 0.22f)
+                    drawLitMesh(cylMesh, c.x - ox, 0.40f, c.z + oz, 0.42f, 0.48f, 0.42f, 0.16f, 0.18f, 0.22f)
+                    drawLitMesh(cylMesh, c.x + ox, 0.40f, c.z + oz, 0.42f, 0.48f, 0.42f, 0.16f, 0.18f, 0.22f)
+                    // Dish mast
+                    drawLitMesh(cylMesh, c.x - c.dirX * 0.9f, c.y + 1.15f + bounce, c.z - c.dirZ * 0.9f, 0.08f, 1.1f, 0.08f, 0.65f, 0.72f, 0.82f)
+                }
+                GLES20.glUseProgram(emissiveShader.program)
+                GLES20.glEnable(GLES20.GL_BLEND)
+                GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
+                GLES20.glDepthMask(false)
+                for (i in 0 until cars.size) {
+                    val c = cars[i]
+                    val isX = c.dirX != 0f
+                    drawEmissiveBox(
+                        c.x + c.dirX * 1.62f, c.y + 0.16f, c.z + c.dirZ * 1.62f,
+                        if (isX) 0.18f else 1.25f, 0.22f, if (isX) 1.25f else 0.18f,
+                        0.32f, 0.94f, 1.0f, 0.96f
+                    )
+                    drawGlowHalo(c.x + c.dirX * 3.8f, 0.14f, c.z + c.dirZ * 3.8f, 3.2f, 0.28f, 0.88f, 1.0f, 0.34f)
+                }
+                GLES20.glDepthMask(true)
+                GLES20.glDisable(GLES20.GL_BLEND)
+            }
+            else -> {
+                // Classic neon city sedans & taxis (Neo Tokyo / Hollywood)
+                for (i in 0 until cars.size) {
+                    val c = cars[i]
+                    val rgb = carColors[c.colorIndex % carColors.size]
+                    val isX = c.dirX != 0f
+                    val bodyW = if (isX) 3.4f else 1.55f
+                    val bodyD = if (isX) 1.55f else 3.4f
+                    drawLitMesh(boxMesh, c.x, c.y, c.z, bodyW, 0.65f, bodyD, rgb[0], rgb[1], rgb[2])
+                    drawLitMesh(
+                        boxMesh,
+                        c.x - c.dirX * 0.2f, c.y + 0.52f, c.z - c.dirZ * 0.2f,
+                        bodyW * 0.56f, 0.52f, bodyD * 0.56f,
+                        0.10f, 0.14f, 0.22f
+                    )
+                }
 
-        // 2. Twin glowing headlights, wet-asphalt light cones & rear red taillight bars
-        GLES20.glUseProgram(emissiveShader.program)
-        GLES20.glEnable(GLES20.GL_BLEND)
-        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
-        GLES20.glDepthMask(false)
-        for (i in 0 until cars.size) {
-            val c = cars[i]
-            val isX = c.dirX != 0f
-            val headX = c.x + c.dirX * 1.72f
-            val headZ = c.z + c.dirZ * 1.72f
-            val tailX = c.x - c.dirX * 1.72f
-            val tailZ = c.z - c.dirZ * 1.72f
-            drawEmissiveBox(
-                headX, c.y + 0.05f, headZ,
-                if (isX) 0.18f else 1.32f, 0.24f, if (isX) 1.32f else 0.18f,
-                1.0f, 0.96f, 0.80f, 0.96f
-            )
-            // Forward wet-road headlight projection glow!
-            drawGlowHalo(
-                c.x + c.dirX * 4.2f, 0.12f, c.z + c.dirZ * 4.2f,
-                3.4f + engine.rainIntensity * 1.6f,
-                1.0f, 0.92f, 0.72f, 0.30f + engine.rainIntensity * 0.20f
-            )
-            drawEmissiveBox(
-                tailX, c.y + 0.06f, tailZ,
-                if (isX) 0.18f else 1.30f, 0.20f, if (isX) 1.30f else 0.18f,
-                1.0f, 0.14f, 0.18f, 0.94f
-            )
-            drawGlowHalo(
-                c.x - c.dirX * 3.0f, 0.12f, c.z - c.dirZ * 3.0f,
-                2.0f + engine.rainIntensity * 1.2f,
-                1.0f, 0.16f, 0.22f, 0.24f + engine.rainIntensity * 0.18f
-            )
+                GLES20.glUseProgram(emissiveShader.program)
+                GLES20.glEnable(GLES20.GL_BLEND)
+                GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
+                GLES20.glDepthMask(false)
+                for (i in 0 until cars.size) {
+                    val c = cars[i]
+                    val isX = c.dirX != 0f
+                    val headX = c.x + c.dirX * 1.72f
+                    val headZ = c.z + c.dirZ * 1.72f
+                    val tailX = c.x - c.dirX * 1.72f
+                    val tailZ = c.z - c.dirZ * 1.72f
+                    drawEmissiveBox(
+                        headX, c.y + 0.05f, headZ,
+                        if (isX) 0.18f else 1.32f, 0.24f, if (isX) 1.32f else 0.18f,
+                        1.0f, 0.96f, 0.80f, 0.96f
+                    )
+                    drawGlowHalo(
+                        c.x + c.dirX * 4.2f, 0.12f, c.z + c.dirZ * 4.2f,
+                        3.4f + engine.rainIntensity * 1.6f,
+                        1.0f, 0.92f, 0.72f, 0.30f + engine.rainIntensity * 0.20f
+                    )
+                    drawEmissiveBox(
+                        tailX, c.y + 0.06f, tailZ,
+                        if (isX) 0.18f else 1.30f, 0.20f, if (isX) 1.30f else 0.18f,
+                        1.0f, 0.14f, 0.18f, 0.94f
+                    )
+                    drawGlowHalo(
+                        c.x - c.dirX * 3.0f, 0.12f, c.z - c.dirZ * 3.0f,
+                        2.0f + engine.rainIntensity * 1.2f,
+                        1.0f, 0.16f, 0.22f, 0.24f + engine.rainIntensity * 0.18f
+                    )
+                }
+                GLES20.glDepthMask(true)
+                GLES20.glDisable(GLES20.GL_BLEND)
+            }
         }
-        GLES20.glDepthMask(true)
-        GLES20.glDisable(GLES20.GL_BLEND)
     }
 
     /**
@@ -541,6 +1019,8 @@ class CroakRushRenderer(
      * between ground level and mid-tower heights (intensifies in mist/rain/storm!).
      */
     private fun drawCanyonMist() {
+        // High-rise skyscraper canyon mist belongs exclusively to Neo Tokyo & Hollywood!
+        if (engine.worldTheme == WorldTheme.VALHALLA || engine.worldTheme == WorldTheme.MOON) return
         val baseAlpha = 0.08f + engine.fogDensity * 0.16f + engine.rainIntensity * 0.05f
         val sp = engine.citySpread
         val driftX = sin(engine.elapsedTime * 0.12f) * 8f
@@ -1052,11 +1532,15 @@ class CroakRushRenderer(
         tx: Float, ty: Float, tz: Float,
         sx: Float, sy: Float, sz: Float,
         r: Float, g: Float, b: Float,
-        rotY: Float = 0f
+        rotY: Float = 0f,
+        rotX: Float = 0f,
+        rotZ: Float = 0f
     ) {
         Matrix.setIdentityM(modelMatrix, 0)
         Matrix.translateM(modelMatrix, 0, tx, ty, tz)
         if (rotY != 0f) Matrix.rotateM(modelMatrix, 0, rotY, 0f, 1f, 0f)
+        if (rotX != 0f) Matrix.rotateM(modelMatrix, 0, rotX, 1f, 0f, 0f)
+        if (rotZ != 0f) Matrix.rotateM(modelMatrix, 0, rotZ, 0f, 0f, 1f)
         Matrix.scaleM(modelMatrix, 0, sx, sy, sz)
         Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
         GLES20.glUniformMatrix4fv(litShader.uModel, 1, false, modelMatrix, 0)
@@ -1135,6 +1619,328 @@ class CroakRushRenderer(
         drawEmissiveSphere(cx, cy, cz, 2.05f * pulse, 0.25f, 0.90f, 1.0f, 0.16f * blink)
         drawEmissiveRing(cx, cy, cz, 2.12f * pulse, 62f, t * 145f, 0.35f, 0.96f, 1.0f, 0.72f * blink)
         drawEmissiveRing(cx, cy, cz, 2.05f * pulse, -58f, -t * 125f, 1.0f, 0.86f, 0.26f, 0.62f * blink)
+        GLES20.glEnable(GLES20.GL_CULL_FACE)
+        GLES20.glDepthMask(true)
+        GLES20.glDisable(GLES20.GL_BLEND)
+    }
+
+    private fun drawBatterPart(
+        baseMat: FloatArray,
+        partMat: FloatArray,
+        mesh: Mesh,
+        tx: Float, ty: Float, tz: Float,
+        sx: Float, sy: Float, sz: Float,
+        r: Float, g: Float, b: Float,
+        rotX: Float = 0f,
+        rotY: Float = 0f,
+        rotZ: Float = 0f
+    ) {
+        System.arraycopy(baseMat, 0, partMat, 0, 16)
+        Matrix.translateM(partMat, 0, tx, ty, tz)
+        if (rotY != 0f) Matrix.rotateM(partMat, 0, rotY, 0f, 1f, 0f)
+        if (rotX != 0f) Matrix.rotateM(partMat, 0, rotX, 1f, 0f, 0f)
+        if (rotZ != 0f) Matrix.rotateM(partMat, 0, rotZ, 0f, 0f, 1f)
+        Matrix.scaleM(partMat, 0, sx, sy, sz)
+        Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, partMat, 0)
+        GLES20.glUniformMatrix4fv(litShader.uModel, 1, false, partMat, 0)
+        GLES20.glUniformMatrix4fv(litShader.uMvp, 1, false, mvpMatrix, 0)
+        GLES20.glUniform3f(litShader.uColor, r, g, b)
+        mesh.draw(litShader.aPos, litShader.aNormal)
+    }
+
+    private fun drawRooftopSmashers() {
+        val list = engine.world.smashers
+        if (list.isEmpty()) return
+
+        val baseMat = FloatArray(16)
+        val upperMat = FloatArray(16)
+        val armMat = FloatArray(16)
+        val partMat = FloatArray(16)
+        val t = engine.elapsedTime
+
+        for (i in 0 until list.size) {
+            val s = list[i]
+            // Danger sweep ring while winding up or swinging
+            if (s.isWindingUp || s.isSwinging) {
+                GLES20.glUseProgram(emissiveShader.program)
+                GLES20.glEnable(GLES20.GL_BLEND)
+                GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
+                GLES20.glDepthMask(false)
+                val rAlpha = if (s.isSwinging) 0.95f else 0.45f + s.windupProgress * 0.50f
+                val rScale = if (s.isSwinging) 4.1f else 2.4f + s.windupProgress * 1.4f
+                drawEmissiveRing(s.x, s.y + 0.12f, s.z, rScale, 0f, t * 320f, 1.0f, 0.36f, 0.10f, rAlpha)
+                GLES20.glDepthMask(true)
+                GLES20.glDisable(GLES20.GL_BLEND)
+            }
+
+            GLES20.glUseProgram(litShader.program)
+            GLES20.glUniform3f(litShader.uCamPos, engine.camPos.x, engine.camPos.y, engine.camPos.z)
+            GLES20.glUniform1f(litShader.uAlpha, 1f)
+            GLES20.glUniform1f(litShader.uPatternMode, 0f)
+            GLES20.glUniform1f(litShader.uSpecStrength, 0.38f)
+            GLES20.glUniform1f(litShader.uRimStrength, if (s.isWindingUp) 0.85f else if (s.isChasing) 0.55f else 0.35f)
+            GLES20.glUniform3f(litShader.uRimColor, 1.0f, 0.48f, 0.24f)
+            bindLitWeather()
+
+            val stride = if (s.isChasing) sin(s.runCycle) else 0f
+            val bobY = if (s.isChasing) abs(sin(s.runCycle)) * 0.14f else sin(t * 3.0f + s.id) * 0.03f
+            val torsoTwist = when {
+                s.isWindingUp -> -78f * s.windupProgress
+                s.isSwinging -> MathUtil.lerp(-78f, 108f, s.swingProgress)
+                s.isChasing -> stride * 12f
+                else -> -18f + sin(t * 2.5f + s.id) * 5f
+            }
+
+            // Palette matching the stylized baseball batter reference
+            val jerseyR = 0.95f; val jerseyG = 0.95f; val jerseyB = 0.97f
+            val navyR = 0.13f; val navyG = 0.27f; val navyB = 0.66f
+            val redR = 0.78f; val redG = 0.18f; val redB = 0.22f
+            val skinR = 0.95f; val skinG = 0.69f; val skinB = 0.53f
+            val hairR = 0.29f; val hairG = 0.17f; val hairB = 0.10f
+            val hairHiR = 0.42f; val hairHiG = 0.26f; val hairHiB = 0.15f
+            val woodR = 0.68f; val woodG = 0.46f; val woodB = 0.25f
+            val woodDarkR = 0.48f; val woodDarkG = 0.30f; val woodDarkB = 0.15f
+
+            Matrix.setIdentityM(baseMat, 0)
+            Matrix.translateM(baseMat, 0, s.x, s.y + bobY, s.z)
+            Matrix.rotateM(baseMat, 0, s.yawDeg, 0f, 1f, 0f)
+
+            // Crisp white baseball pants with royal-blue side stripes & cleats (animated stride when chasing!)
+            val legSwing = stride * 34f
+            // Left leg
+            System.arraycopy(baseMat, 0, armMat, 0, 16)
+            Matrix.translateM(armMat, 0, -0.28f, 1.10f, 0f)
+            Matrix.rotateM(armMat, 0, legSwing, 1f, 0f, 0f)
+            drawBatterPart(armMat, partMat, boxMesh, 0f, -0.46f, 0f, 0.36f, 0.96f, 0.36f, jerseyR, jerseyG, jerseyB)
+            drawBatterPart(armMat, partMat, boxMesh, -0.18f, -0.46f, 0f, 0.06f, 0.95f, 0.12f, navyR, navyG, navyB)
+            drawBatterPart(armMat, partMat, boxMesh, 0f, -0.96f, 0.10f, 0.34f, 0.24f, 0.52f, navyR, navyG, navyB)
+            drawBatterPart(armMat, partMat, boxMesh, 0f, -1.03f, 0.12f, 0.36f, 0.09f, 0.54f, jerseyR, jerseyG, jerseyB)
+
+            // Right leg
+            System.arraycopy(baseMat, 0, armMat, 0, 16)
+            Matrix.translateM(armMat, 0, 0.28f, 1.10f, 0f)
+            Matrix.rotateM(armMat, 0, -legSwing, 1f, 0f, 0f)
+            drawBatterPart(armMat, partMat, boxMesh, 0f, -0.46f, 0f, 0.36f, 0.96f, 0.36f, jerseyR, jerseyG, jerseyB)
+            drawBatterPart(armMat, partMat, boxMesh, 0.18f, -0.46f, 0f, 0.06f, 0.95f, 0.12f, navyR, navyG, navyB)
+            drawBatterPart(armMat, partMat, boxMesh, 0f, -0.96f, 0.10f, 0.34f, 0.24f, 0.52f, navyR, navyG, navyB)
+            drawBatterPart(armMat, partMat, boxMesh, 0f, -1.03f, 0.12f, 0.36f, 0.09f, 0.54f, jerseyR, jerseyG, jerseyB)
+
+            // Hips & Black Leather Belt with shiny Silver Buckle
+            drawBatterPart(baseMat, partMat, boxMesh, 0f, 1.14f, 0f, 0.96f, 0.32f, 0.58f, jerseyR, jerseyG, jerseyB)
+            drawBatterPart(baseMat, partMat, boxMesh, 0f, 1.24f, 0f, 1.01f, 0.15f, 0.62f, 0.09f, 0.09f, 0.11f)
+            drawBatterPart(baseMat, partMat, boxMesh, 0f, 1.24f, 0.32f, 0.24f, 0.17f, 0.06f, 0.80f, 0.83f, 0.88f)
+
+            // Upper Torso pivots cleanly at the waist for dramatic windup & follow-through!
+            System.arraycopy(baseMat, 0, upperMat, 0, 16)
+            Matrix.translateM(upperMat, 0, 0f, 1.28f, 0f)
+            Matrix.rotateM(upperMat, 0, torsoTwist, 0f, 1f, 0f)
+            if (s.isChasing) Matrix.rotateM(upperMat, 0, 12f, 1f, 0f, 0f)
+
+            // White Baseball Jersey torso + royal blue placket/piping + collar + chest script logo!
+            drawBatterPart(upperMat, partMat, boxMesh, 0f, 0.58f, 0f, 1.08f, 1.12f, 0.60f, jerseyR, jerseyG, jerseyB)
+            drawBatterPart(upperMat, partMat, boxMesh, -0.06f, 0.58f, 0.31f, 0.05f, 1.10f, 0.04f, navyR, navyG, navyB)
+            drawBatterPart(upperMat, partMat, boxMesh, 0.06f, 0.58f, 0.31f, 0.05f, 1.10f, 0.04f, navyR, navyG, navyB)
+            // Chest emblem (navy backing with slanted crimson wordmark bar)
+            drawBatterPart(upperMat, partMat, boxMesh, 0.04f, 0.74f, 0.315f, 0.68f, 0.22f, 0.05f, navyR, navyG, navyB, rotZ = -8f)
+            drawBatterPart(upperMat, partMat, boxMesh, 0.04f, 0.74f, 0.325f, 0.60f, 0.13f, 0.04f, redR, redG, redB, rotZ = -8f)
+            // Royal blue collar trim & neck
+            drawBatterPart(upperMat, partMat, cylMesh, 0f, 1.16f, 0f, 0.28f, 0.14f, 0.28f, navyR, navyG, navyB)
+            drawBatterPart(upperMat, partMat, cylMesh, 0f, 1.24f, 0f, 0.20f, 0.28f, 0.20f, skinR, skinG, skinB)
+
+            // Stylized Head, Ears, Nose, Fierce Angled Eyebrows & Dark Eyes
+            drawBatterPart(upperMat, partMat, sphereMesh, 0f, 1.66f, 0f, 0.45f, 0.49f, 0.43f, skinR, skinG, skinB)
+            drawBatterPart(upperMat, partMat, sphereMesh, -0.44f, 1.64f, -0.02f, 0.12f, 0.15f, 0.10f, skinR, skinG, skinB)
+            drawBatterPart(upperMat, partMat, sphereMesh, 0.44f, 1.64f, -0.02f, 0.12f, 0.15f, 0.10f, skinR, skinG, skinB)
+            drawBatterPart(upperMat, partMat, sphereMesh, 0f, 1.61f, 0.42f, 0.09f, 0.09f, 0.12f, 0.90f, 0.61f, 0.45f)
+            // Eyes (sclera + dark iris)
+            drawBatterPart(upperMat, partMat, sphereMesh, -0.17f, 1.69f, 0.36f, 0.10f, 0.10f, 0.06f, 0.96f, 0.96f, 0.98f)
+            drawBatterPart(upperMat, partMat, sphereMesh, 0.17f, 1.69f, 0.36f, 0.10f, 0.10f, 0.06f, 0.96f, 0.96f, 0.98f)
+            drawBatterPart(upperMat, partMat, sphereMesh, -0.16f, 1.69f, 0.41f, 0.06f, 0.07f, 0.04f, 0.18f, 0.10f, 0.07f)
+            drawBatterPart(upperMat, partMat, sphereMesh, 0.16f, 1.69f, 0.41f, 0.06f, 0.07f, 0.04f, 0.18f, 0.10f, 0.07f)
+            // Determined dark-brown angled brows (fierce scowl)
+            drawBatterPart(upperMat, partMat, boxMesh, -0.17f, 1.81f, 0.39f, 0.24f, 0.065f, 0.08f, hairR, hairG, hairB, rotZ = -18f)
+            drawBatterPart(upperMat, partMat, boxMesh, 0.17f, 1.81f, 0.39f, 0.24f, 0.065f, 0.08f, hairR, hairG, hairB, rotZ = 18f)
+            // Firm smirk/mouth line
+            drawBatterPart(upperMat, partMat, boxMesh, 0f, 1.45f, 0.38f, 0.22f, 0.035f, 0.05f, 0.62f, 0.34f, 0.26f)
+
+            // Swept Thick Chestnut-Brown Hair (pompadour swoop matching reference — no cap!)
+            drawBatterPart(upperMat, partMat, sphereMesh, 0f, 1.98f, -0.06f, 0.50f, 0.34f, 0.46f, hairR, hairG, hairB)
+            drawBatterPart(upperMat, partMat, sphereMesh, -0.12f, 2.09f, 0.16f, 0.36f, 0.22f, 0.34f, hairHiR, hairHiG, hairHiB, rotZ = 16f)
+            drawBatterPart(upperMat, partMat, sphereMesh, 0.22f, 2.04f, 0.10f, 0.28f, 0.20f, 0.30f, hairR, hairG, hairB, rotZ = -18f)
+            drawBatterPart(upperMat, partMat, sphereMesh, -0.38f, 1.78f, -0.04f, 0.18f, 0.32f, 0.34f, hairR, hairG, hairB)
+            drawBatterPart(upperMat, partMat, sphereMesh, 0.38f, 1.78f, -0.04f, 0.18f, 0.32f, 0.34f, hairR, hairG, hairB)
+            drawBatterPart(upperMat, partMat, sphereMesh, 0f, 1.72f, -0.30f, 0.46f, 0.40f, 0.24f, hairR, hairG, hairB)
+
+            // Short-sleeve shoulders with royal-blue sleeve cuffs
+            drawBatterPart(upperMat, partMat, sphereMesh, -0.62f, 0.90f, 0f, 0.26f, 0.26f, 0.24f, jerseyR, jerseyG, jerseyB)
+            drawBatterPart(upperMat, partMat, sphereMesh, 0.62f, 0.90f, 0f, 0.26f, 0.26f, 0.24f, jerseyR, jerseyG, jerseyB)
+            drawBatterPart(upperMat, partMat, cylMesh, -0.68f, 0.72f, 0.12f, 0.23f, 0.10f, 0.23f, navyR, navyG, navyB, rotX = 52f)
+            drawBatterPart(upperMat, partMat, cylMesh, 0.68f, 0.72f, 0.12f, 0.23f, 0.10f, 0.23f, navyR, navyG, navyB, rotX = 52f)
+
+            // Bare Peach Forearms gripping the Wooden Bat handle together in a ready-to-swing stance!
+            val batPitch = when {
+                s.isWindingUp -> -35f - s.windupProgress * 35f
+                s.isSwinging -> MathUtil.lerp(-70f, 10f, s.swingProgress)
+                else -> -38f
+            }
+            val batRoll = when {
+                s.isWindingUp -> -42f - s.windupProgress * 28f
+                s.isSwinging -> MathUtil.lerp(-70f, 68f, s.swingProgress)
+                else -> -44f
+            }
+            System.arraycopy(upperMat, 0, armMat, 0, 16)
+            Matrix.translateM(armMat, 0, 0.36f, 0.62f, 0.56f)
+            // Left & right muscular forearms meeting cleanly at the taped grip
+            drawBatterPart(upperMat, partMat, cylMesh, -0.20f, 0.68f, 0.38f, 0.16f, 0.96f, 0.16f, skinR, skinG, skinB, rotX = 68f, rotZ = -34f)
+            drawBatterPart(upperMat, partMat, cylMesh, 0.52f, 0.68f, 0.38f, 0.17f, 0.66f, 0.17f, skinR, skinG, skinB, rotX = 66f, rotZ = 22f)
+            // Two gripping hands wrapped on the bat handle
+            drawBatterPart(armMat, partMat, sphereMesh, 0f, -0.02f, -0.02f, 0.16f, 0.16f, 0.16f, skinR, skinG, skinB)
+            drawBatterPart(armMat, partMat, sphereMesh, -0.06f, 0.09f, 0.06f, 0.16f, 0.16f, 0.16f, skinR, skinG, skinB)
+
+            // Weathered Brown Wooden Baseball Bat with Black Taped Grip & Knob (bat-only!)
+            Matrix.rotateM(armMat, 0, batRoll, 0f, 0f, 1f)
+            Matrix.rotateM(armMat, 0, batPitch, 1f, 0f, 0f)
+            // Rounded knob at base of handle
+            drawBatterPart(armMat, partMat, sphereMesh, 0f, -0.34f, 0f, 0.13f, 0.09f, 0.13f, woodDarkR, woodDarkG, woodDarkB)
+            // Black taped handle grip
+            drawBatterPart(armMat, partMat, cylMesh, 0f, 0.14f, 0f, 0.09f, 0.92f, 0.09f, 0.11f, 0.11f, 0.13f)
+            // Tapered wooden neck -> thick weathered barrel
+            drawBatterPart(armMat, partMat, cylMesh, 0f, 0.90f, 0f, 0.125f, 0.72f, 0.125f, woodR, woodG, woodB)
+            drawBatterPart(armMat, partMat, cylMesh, 0f, 1.72f, 0f, 0.21f, 1.18f, 0.21f, woodR, woodG, woodB)
+            drawBatterPart(armMat, partMat, sphereMesh, 0f, 2.30f, 0f, 0.21f, 0.13f, 0.21f, woodDarkR, woodDarkG, woodDarkB)
+            // Subtle dark wood crack/scuff marks like the reference bat
+            drawBatterPart(armMat, partMat, boxMesh, 0.17f, 1.62f, 0.08f, 0.08f, 0.26f, 0.06f, 0.22f, 0.13f, 0.07f, rotZ = 24f)
+            drawBatterPart(armMat, partMat, boxMesh, 0.16f, 1.98f, -0.06f, 0.10f, 0.14f, 0.08f, 0.22f, 0.13f, 0.07f, rotX = 18f)
+        }
+    }
+
+    private fun drawPaparazzi() {
+        val list = engine.world.paparazzi
+        if (list.isEmpty()) return
+
+        val baseMat = FloatArray(16)
+        val partMat = FloatArray(16)
+        val t = engine.elapsedTime
+
+        for (i in 0 until list.size) {
+            val p = list[i]
+            GLES20.glUseProgram(litShader.program)
+            GLES20.glUniform3f(litShader.uCamPos, engine.camPos.x, engine.camPos.y, engine.camPos.z)
+            GLES20.glUniform1f(litShader.uAlpha, 1f)
+            GLES20.glUniform1f(litShader.uPatternMode, 0f)
+            GLES20.glUniform1f(litShader.uSpecStrength, 0.35f)
+            GLES20.glUniform1f(litShader.uRimStrength, 0.48f)
+            GLES20.glUniform3f(litShader.uRimColor, 1.0f, 0.86f, 0.52f)
+            bindLitWeather()
+
+            Matrix.setIdentityM(baseMat, 0)
+            Matrix.translateM(baseMat, 0, p.x, p.y, p.z)
+            Matrix.rotateM(baseMat, 0, p.yawDeg, 0f, 1f, 0f)
+
+            // Trendy dark suit / vest paparazzi body
+            drawBirdPart(baseMat, partMat, boxMesh, -0.24f, 0.58f, 0f, 0.28f, 1.05f, 0.28f, 0.14f, 0.14f, 0.18f)
+            drawBirdPart(baseMat, partMat, boxMesh, 0.24f, 0.58f, 0f, 0.28f, 1.05f, 0.28f, 0.14f, 0.14f, 0.18f)
+            drawBirdPart(baseMat, partMat, boxMesh, 0f, 1.56f, 0f, 0.88f, 1.12f, 0.52f, 0.22f, 0.18f, 0.26f)
+            drawBirdPart(baseMat, partMat, sphereMesh, 0f, 2.48f, 0f, 0.36f, 0.36f, 0.36f, 0.88f, 0.68f, 0.52f)
+            // Classic fedora hat
+            drawBirdPart(baseMat, partMat, boxMesh, 0f, 2.74f, 0f, 0.92f, 0.10f, 0.92f, 0.12f, 0.12f, 0.16f)
+            drawBirdPart(baseMat, partMat, boxMesh, 0f, 2.94f, 0f, 0.54f, 0.34f, 0.54f, 0.18f, 0.16f, 0.22f)
+            // Chunky DSLR camera & lens held out in front!
+            drawBirdPart(baseMat, partMat, boxMesh, 0f, 1.98f, 0.62f, 0.52f, 0.36f, 0.36f, 0.12f, 0.12f, 0.14f)
+            drawBirdPart(baseMat, partMat, cylMesh, 0f, 1.98f, 0.95f, 0.16f, 0.42f, 0.16f, 0.36f, 0.38f, 0.42f, rotX = 90f)
+
+            // Camera charging telegraph & bright white flash burst!
+            if (p.chargeProgress > 0.05f || p.flashTimer > 0f) {
+                val yawR = p.yawDeg * MathUtil.DEG_TO_RAD
+                val lx = p.x + sin(yawR) * 1.18f
+                val ly = p.y + 2.02f
+                val lz = p.z + cos(yawR) * 1.18f
+                GLES20.glUseProgram(emissiveShader.program)
+                GLES20.glEnable(GLES20.GL_BLEND)
+                GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
+                GLES20.glDepthMask(false)
+                if (p.flashTimer > 0f) {
+                    val fScale = 2.6f + p.flashTimer * 5.0f
+                    drawEmissiveSphere(lx, ly, lz, fScale * 0.42f, 1.0f, 1.0f, 0.96f, 0.98f)
+                    drawGlowHalo(lx, ly, lz, fScale, 1.0f, 0.98f, 0.88f, 0.85f)
+                } else {
+                    val blink = 0.5f + 0.5f * sin(t * 28f)
+                    drawEmissiveSphere(lx, ly, lz, 0.24f + p.chargeProgress * 0.22f, 1.0f, 0.32f, 0.28f, blink * 0.9f)
+                }
+                GLES20.glDepthMask(true)
+                GLES20.glDisable(GLES20.GL_BLEND)
+            }
+        }
+    }
+
+    private fun drawSnow() {
+        val intensity = engine.snowIntensity.coerceIn(0f, 1f)
+        val activeCount = (rainCount * intensity).toInt().coerceAtLeast(1)
+        val t = engine.elapsedTime
+        val centerX = engine.frogPos.x
+        val centerY = engine.frogPos.y + 12f
+        val centerZ = engine.frogPos.z
+
+        GLES20.glUseProgram(emissiveShader.program)
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        GLES20.glDepthMask(false)
+
+        for (i in 0 until activeCount) {
+            val fallSpan = 32f
+            val speed = 4.2f + (i % 5) * 0.9f
+            val yOffset = ((rainY[i] - t * speed) % fallSpan + fallSpan) % fallSpan - fallSpan * 0.45f
+            val xSway = sin(t * 1.4f + i * 0.7f) * 1.8f
+            val zSway = cos(t * 1.1f + i * 0.5f) * 1.5f
+            drawEmissiveSphere(
+                centerX + rainX[i] + xSway,
+                centerY + yOffset,
+                centerZ + rainZ[i] + zSway,
+                0.14f + (i % 3) * 0.05f,
+                0.94f, 0.97f, 1.0f,
+                0.68f * intensity
+            )
+        }
+
+        GLES20.glDepthMask(true)
+        GLES20.glDisable(GLES20.GL_BLEND)
+    }
+
+    private fun drawActiveLightningStrike() {
+        val ls = engine.lightningStrike
+        val t = engine.elapsedTime
+        GLES20.glUseProgram(emissiveShader.program)
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
+        GLES20.glDepthMask(false)
+        GLES20.glDisable(GLES20.GL_CULL_FACE)
+
+        if (ls.warningTimer > 0f) {
+            // Crisp crackling rooftop warning circle before the bolt slams down!
+            val p = (1f - (ls.warningTimer / ls.warningDuration)).coerceIn(0f, 1f)
+            val ringScale = MathUtil.lerp(5.2f, 2.5f, p)
+            drawEmissiveRing(ls.x, ls.y + 0.14f, ls.z, ringScale, 0f, t * 280f, 0.52f, 0.92f, 1.0f, 0.55f + p * 0.42f)
+            drawGlowHalo(ls.x, ls.y + 0.12f, ls.z, 3.6f, 0.42f, 0.86f, 1.0f, 0.30f + p * 0.35f)
+        }
+        if (ls.boltTimer > 0f) {
+            val a = (ls.boltTimer / 0.45f).coerceIn(0f, 1f)
+            for (seg in 0 until 6) {
+                val y = ls.y + 6f + seg * 12f
+                val jx = if (seg == 0) 0f else sin(t * 45f + seg * 3.1f) * 2.2f
+                val jz = if (seg == 0) 0f else cos(t * 42f + seg * 2.7f) * 2.2f
+                Matrix.setIdentityM(modelMatrix, 0)
+                Matrix.translateM(modelMatrix, 0, ls.x + jx, y, ls.z + jz)
+                Matrix.scaleM(modelMatrix, 0, 0.72f + a * 0.45f, 14f, 0.72f + a * 0.45f)
+                Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
+                GLES20.glUniformMatrix4fv(emissiveShader.uMvp, 1, false, mvpMatrix, 0)
+                GLES20.glUniform3f(emissiveShader.uColor, 0.76f, 0.96f, 1.0f)
+                GLES20.glUniform1f(emissiveShader.uAlpha, a)
+                GLES20.glUniform1f(emissiveShader.uFadeV, 0f)
+                boxMesh.draw(emissiveShader.aPos, -1, emissiveShader.aUv)
+            }
+            drawGlowHalo(ls.x, ls.y + 0.35f, ls.z, 6.2f * a + 2.0f, 0.65f, 0.94f, 1.0f, 0.92f * a)
+        }
+
         GLES20.glEnable(GLES20.GL_CULL_FACE)
         GLES20.glDepthMask(true)
         GLES20.glDisable(GLES20.GL_BLEND)

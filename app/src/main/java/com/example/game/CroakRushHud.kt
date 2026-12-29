@@ -45,6 +45,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
@@ -53,10 +54,14 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Checkroom
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.DirectionsRun
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.GpsFixed
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MonetizationOn
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.Pets
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RocketLaunch
@@ -67,7 +72,6 @@ import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.WbTwilight
-import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -129,9 +133,12 @@ fun CroakRushHud(
     onMuteToggle: () -> Unit,
     onPickUpgrade: (UpgradeType) -> Unit,
     onSelectWorld: (WorldTheme) -> Unit,
-    onGearClick: (GearItem) -> Unit
+    onSelectReptile: (ReptileCharacter) -> Unit,
+    onGearClick: (GearItem) -> Unit,
+    onReturnToMenu: () -> Unit
 ) {
     var showShop by remember { mutableStateOf(false) }
+    var shopOpenToReptiles by remember { mutableStateOf(false) }
 
     BackHandler(enabled = showShop) {
         showShop = false
@@ -177,6 +184,8 @@ fun CroakRushHud(
                     if (showShop) {
                         WardrobeShopOverlay(
                             snapshot = snapshot,
+                            initialReptilesTab = shopOpenToReptiles,
+                            onSelectReptile = onSelectReptile,
                             onGearClick = onGearClick,
                             onClose = { showShop = false }
                         )
@@ -186,7 +195,14 @@ fun CroakRushHud(
                             onStart = onStart,
                             onMuteToggle = onMuteToggle,
                             onSelectWorld = onSelectWorld,
-                            onOpenShop = { showShop = true }
+                            onOpenShop = {
+                                shopOpenToReptiles = false
+                                showShop = true
+                            },
+                            onOpenReptiles = {
+                                shopOpenToReptiles = true
+                                showShop = true
+                            }
                         )
                     }
                 }
@@ -206,12 +222,15 @@ fun CroakRushHud(
                 GamePhase.PAUSED -> PausedOverlay(
                     snapshot = snapshot,
                     onResume = onPauseToggle,
-                    onRestart = onStart
+                    onRestart = onStart,
+                    onReturnToMenu = onReturnToMenu
                 )
                 GamePhase.GAME_OVER -> {
                     if (showShop) {
                         WardrobeShopOverlay(
                             snapshot = snapshot,
+                            initialReptilesTab = shopOpenToReptiles,
+                            onSelectReptile = onSelectReptile,
                             onGearClick = onGearClick,
                             onClose = { showShop = false }
                         )
@@ -219,11 +238,33 @@ fun CroakRushHud(
                         GameOverOverlay(
                             snapshot = snapshot,
                             onPlayAgain = onStart,
-                            onOpenShop = { showShop = true }
+                            onOpenShop = {
+                                shopOpenToReptiles = false
+                                showShop = true
+                            },
+                            onReturnToMenu = onReturnToMenu
                         )
                     }
                 }
             }
+        }
+
+        // Edge-to-edge non-blocking Hollywood paparazzi camera flash blinding overlay
+        if (snapshot.phase == GamePhase.PLAYING && snapshot.cameraFlashBlind > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.White.copy(alpha = snapshot.cameraFlashBlind.coerceIn(0f, 0.94f)))
+            )
+        }
+
+        // Edge-to-edge non-blocking thunderstorm lightning shock flash overlay
+        if (snapshot.phase == GamePhase.PLAYING && snapshot.shockFlash > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF8BEFFF).copy(alpha = (snapshot.shockFlash * 0.72f).coerceIn(0f, 0.75f)))
+            )
         }
     }
 }
@@ -234,7 +275,8 @@ private fun TitleOverlay(
     onStart: () -> Unit,
     onMuteToggle: () -> Unit,
     onSelectWorld: (WorldTheme) -> Unit,
-    onOpenShop: () -> Unit
+    onOpenShop: () -> Unit,
+    onOpenReptiles: () -> Unit
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
         // Top-right: coins pill + mute button
@@ -293,21 +335,6 @@ private fun TitleOverlay(
                 .padding(bottom = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            val worldAccent = Color(snapshot.worldTheme.accentHex)
-            Surface(
-                color = worldAccent,
-                shape = RoundedCornerShape(999.dp)
-            ) {
-                Text(
-                    text = stringResource(R.string.tagline),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MidnightSky,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(4.dp))
-
             Text(
                 text = "ROOFTOP REPTILE",
                 style = MaterialTheme.typography.displayLarge.copy(
@@ -362,7 +389,7 @@ private fun TitleOverlay(
             Spacer(modifier = Modifier.height(10.dp))
 
             Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Button(
@@ -374,7 +401,7 @@ private fun TitleOverlay(
                     shape = RoundedCornerShape(18.dp),
                     modifier = Modifier
                         .height(54.dp)
-                        .widthIn(min = 190.dp)
+                        .widthIn(min = 180.dp)
                         .border(2.dp, HudWhite.copy(alpha = 0.65f), RoundedCornerShape(18.dp))
                         .testTag("play_button")
                 ) {
@@ -391,6 +418,43 @@ private fun TitleOverlay(
                     )
                 }
 
+                val unlockedSpeciesCount = ReptileCharacter.entries.count { snapshot.totalFliesEver >= it.unlockAtFlies }
+                val activeSpeciesColor = Color(snapshot.selectedReptile.swatchHex)
+                Button(
+                    onClick = onOpenReptiles,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CardDark.copy(alpha = 0.92f),
+                        contentColor = activeSpeciesColor
+                    ),
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .height(54.dp)
+                        .widthIn(min = 124.dp)
+                        .border(2.dp, activeSpeciesColor.copy(alpha = 0.85f), RoundedCornerShape(18.dp))
+                        .testTag("open_reptiles_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Pets,
+                        contentDescription = "Reptiles",
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Column(horizontalAlignment = Alignment.Start) {
+                        Text(
+                            text = snapshot.selectedReptile.displayName,
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.sp),
+                            color = HudWhite,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = "$unlockedSpeciesCount/${ReptileCharacter.entries.size} REPTILES",
+                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 9.sp),
+                            color = activeSpeciesColor,
+                            maxLines = 1
+                        )
+                    }
+                }
+
                 Button(
                     onClick = onOpenShop,
                     colors = ButtonDefaults.buttonColors(
@@ -400,7 +464,7 @@ private fun TitleOverlay(
                     shape = RoundedCornerShape(18.dp),
                     modifier = Modifier
                         .height(54.dp)
-                        .widthIn(min = 118.dp)
+                        .widthIn(min = 108.dp)
                         .border(2.dp, TaxiGold.copy(alpha = 0.8f), RoundedCornerShape(18.dp))
                         .testTag("open_shop_button")
                 ) {
@@ -424,14 +488,17 @@ private fun TitleOverlay(
 @Composable
 private fun WardrobeShopOverlay(
     snapshot: HudSnapshot,
+    initialReptilesTab: Boolean,
+    onSelectReptile: (ReptileCharacter) -> Unit,
     onGearClick: (GearItem) -> Unit,
     onClose: () -> Unit
 ) {
+    var showReptilesTab by remember(initialReptilesTab) { mutableStateOf(initialReptilesTab) }
     var selectedCategory by remember { mutableStateOf(GearCategory.OUTFIT) }
     val items = remember(selectedCategory) { GearCatalog.byCategory(selectedCategory) }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Top header bar (leaves center completely open so player sees their 3D frog live!)
+        // Top header bar (leaves center completely open so player sees their 3D reptile live!)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -457,24 +524,34 @@ private fun WardrobeShopOverlay(
                     )
                 }
                 Text(
-                    text = stringResource(R.string.shop_title),
+                    text = if (showReptilesTab) "REPTILES" else stringResource(R.string.shop_title),
                     style = MaterialTheme.typography.headlineLarge,
                     color = FrogEmerald
                 )
             }
 
-            StatPill(
-                icon = Icons.Rounded.MonetizationOn,
-                iconTint = TaxiGold,
-                text = "${snapshot.totalCoins} ${stringResource(R.string.stat_coins)}"
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                StatPill(
+                    icon = Icons.Rounded.BugReport,
+                    iconTint = FrogEmerald,
+                    text = "${snapshot.totalFliesEver} FLIES"
+                )
+                StatPill(
+                    icon = Icons.Rounded.MonetizationOn,
+                    iconTint = TaxiGold,
+                    text = "${snapshot.totalCoins} ${stringResource(R.string.stat_coins)}"
+                )
+            }
         }
 
-        // Sleek bottom drawer so the orbiting 3D frog stays fully visible above it!
+        // Sleek bottom drawer so the orbiting 3D reptile stays fully visible above it!
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .widthIn(max = 760.dp)
+                .widthIn(max = 780.dp)
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(22.dp))
                 .background(CardDark.copy(alpha = 0.88f))
@@ -482,13 +559,35 @@ private fun WardrobeShopOverlay(
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Category Tabs
+            // Category Tabs (REPTILE + 5 Gear categories)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1.15f)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (showReptilesTab) TaxiGold else MidnightSky.copy(alpha = 0.65f))
+                        .border(
+                            width = if (showReptilesTab) 2.dp else 1.dp,
+                            color = if (showReptilesTab) HudWhite else TaxiGold.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        .clickable { showReptilesTab = true }
+                        .testTag("shop_tab_reptile"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "REPTILE",
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 10.sp),
+                        maxLines = 1,
+                        color = if (showReptilesTab) MidnightSky else TaxiGold
+                    )
+                }
                 GearCategory.entries.forEach { cat ->
-                    val active = cat == selectedCategory
+                    val active = !showReptilesTab && cat == selectedCategory
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -500,113 +599,224 @@ private fun WardrobeShopOverlay(
                                 color = if (active) HudWhite else HudBorder,
                                 shape = RoundedCornerShape(12.dp)
                             )
-                            .clickable { selectedCategory = cat }
+                            .clickable {
+                                showReptilesTab = false
+                                selectedCategory = cat
+                            }
                             .testTag("shop_tab_${cat.name.lowercase(Locale.US)}"),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = cat.label,
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 10.sp),
+                            maxLines = 1,
                             color = if (active) MidnightSky else HudWhite
                         )
                     }
                 }
             }
 
-            // Horizontal item shelf
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                items(items, key = { it.id }) { item ->
-                    val owned = snapshot.unlockedGear.contains(item.id)
-                    val equipped = when (item.category) {
-                        GearCategory.OUTFIT -> snapshot.loadout.outfitId == item.id
-                        GearCategory.HAT -> snapshot.loadout.hatId == item.id
-                        GearCategory.GLOVES -> snapshot.loadout.glovesId == item.id
-                        GearCategory.SHOES -> snapshot.loadout.shoesId == item.id
-                    }
-                    val canAfford = snapshot.totalCoins >= item.cost
-                    val swatch = Color(item.swatchHex)
+            if (showReptilesTab) {
+                // Horizontal Bipedal Reptile Character Selector
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(ReptileCharacter.entries, key = { it.id }) { reptile ->
+                        val unlocked = snapshot.totalFliesEver >= reptile.unlockAtFlies
+                        val active = snapshot.selectedReptile == reptile
+                        val swatch = Color(reptile.swatchHex)
 
-                    Column(
-                        modifier = Modifier
-                            .width(126.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(
-                                when {
-                                    equipped -> FrogEmerald.copy(alpha = 0.22f)
-                                    owned -> MidnightSky.copy(alpha = 0.78f)
-                                    else -> MidnightSky.copy(alpha = 0.56f)
-                                }
-                            )
-                            .border(
-                                width = if (equipped) 2.5.dp else 1.2.dp,
-                                color = when {
-                                    equipped -> FrogEmerald
-                                    owned -> HudBorder
-                                    canAfford -> TaxiGold.copy(alpha = 0.7f)
-                                    else -> HudMuted.copy(alpha = 0.25f)
-                                },
-                                shape = RoundedCornerShape(16.dp)
-                            )
-                            .clickable { onGearClick(item) }
-                            .padding(horizontal = 10.dp, vertical = 10.dp)
-                            .testTag("gear_item_${item.id}"),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
+                        Column(
                             modifier = Modifier
-                                .size(34.dp)
-                                .background(swatch, CircleShape)
-                                .border(2.dp, HudWhite.copy(alpha = 0.75f), CircleShape),
-                            contentAlignment = Alignment.Center
+                                .width(142.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(
+                                    when {
+                                        active -> swatch.copy(alpha = 0.24f)
+                                        unlocked -> MidnightSky.copy(alpha = 0.78f)
+                                        else -> MidnightSky.copy(alpha = 0.48f)
+                                    }
+                                )
+                                .border(
+                                    width = if (active) 2.5.dp else 1.2.dp,
+                                    color = when {
+                                        active -> swatch
+                                        unlocked -> HudBorder
+                                        else -> HudMuted.copy(alpha = 0.25f)
+                                    },
+                                    shape = RoundedCornerShape(16.dp)
+                                )
+                                .clickable(enabled = unlocked) { onSelectReptile(reptile) }
+                                .padding(horizontal = 10.dp, vertical = 10.dp)
+                                .testTag("reptile_card_${reptile.id}"),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            if (equipped) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    tint = MidnightSky,
-                                    modifier = Modifier.size(20.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .background(if (unlocked) swatch else swatch.copy(alpha = 0.32f), CircleShape)
+                                    .border(2.dp, HudWhite.copy(alpha = if (unlocked) 0.82f else 0.28f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                when {
+                                    active -> Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = MidnightSky,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    !unlocked -> Icon(
+                                        imageVector = Icons.Rounded.Lock,
+                                        contentDescription = "Locked",
+                                        tint = HudWhite.copy(alpha = 0.85f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = reptile.displayName,
+                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.sp),
+                                color = if (unlocked) HudWhite else HudMuted,
+                                maxLines = 1,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = reptile.tagline,
+                                style = MaterialTheme.typography.labelMedium.copy(fontSize = 9.sp),
+                                color = if (unlocked) swatch else HudMuted.copy(alpha = 0.72f),
+                                maxLines = 1,
+                                textAlign = TextAlign.Center
+                            )
+
+                            Surface(
+                                color = when {
+                                    active -> FrogEmerald
+                                    unlocked -> SkyCyan.copy(alpha = 0.25f)
+                                    else -> TaxiGold.copy(alpha = 0.16f)
+                                },
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    text = when {
+                                        active -> "ACTIVE"
+                                        unlocked -> "SELECT"
+                                        else -> "${snapshot.totalFliesEver}/${reptile.unlockAtFlies} FLIES"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = when {
+                                        active -> MidnightSky
+                                        unlocked -> SkyCyan
+                                        else -> TaxiGold
+                                    },
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp)
                                 )
                             }
                         }
+                    }
+                }
+            } else {
+                // Horizontal Gear item shelf
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(items, key = { it.id }) { item ->
+                        val owned = snapshot.unlockedGear.contains(item.id)
+                        val equipped = when (item.category) {
+                            GearCategory.OUTFIT -> snapshot.loadout.outfitId == item.id
+                            GearCategory.SHORTS -> snapshot.loadout.shortsId == item.id
+                            GearCategory.HAT -> snapshot.loadout.hatId == item.id
+                            GearCategory.GLOVES -> snapshot.loadout.glovesId == item.id
+                            GearCategory.SHOES -> snapshot.loadout.shoesId == item.id
+                        }
+                        val canAfford = snapshot.totalCoins >= item.cost
+                        val swatch = Color(item.swatchHex)
 
-                        Text(
-                            text = item.name,
-                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.sp),
-                            color = HudWhite,
-                            maxLines = 1,
-                            textAlign = TextAlign.Center
-                        )
-
-                        Surface(
-                            color = when {
-                                equipped -> FrogEmerald
-                                owned -> SkyCyan.copy(alpha = 0.25f)
-                                canAfford -> TaxiGold
-                                else -> HudMuted.copy(alpha = 0.22f)
-                            },
-                            shape = RoundedCornerShape(999.dp)
+                        Column(
+                            modifier = Modifier
+                                .width(126.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(
+                                    when {
+                                        equipped -> FrogEmerald.copy(alpha = 0.22f)
+                                        owned -> MidnightSky.copy(alpha = 0.78f)
+                                        else -> MidnightSky.copy(alpha = 0.56f)
+                                    }
+                                )
+                                .border(
+                                    width = if (equipped) 2.5.dp else 1.2.dp,
+                                    color = when {
+                                        equipped -> FrogEmerald
+                                        owned -> HudBorder
+                                        canAfford -> TaxiGold.copy(alpha = 0.7f)
+                                        else -> HudMuted.copy(alpha = 0.25f)
+                                    },
+                                    shape = RoundedCornerShape(16.dp)
+                                )
+                                .clickable { onGearClick(item) }
+                                .padding(horizontal = 10.dp, vertical = 10.dp)
+                                .testTag("gear_item_${item.id}"),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .background(swatch, CircleShape)
+                                    .border(2.dp, HudWhite.copy(alpha = 0.75f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (equipped) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = MidnightSky,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+
                             Text(
-                                text = when {
-                                    equipped -> "EQUIPPED"
-                                    owned -> "EQUIP"
-                                    else -> "${item.cost}¢"
-                                },
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = when {
-                                    equipped || (!owned && canAfford) -> MidnightSky
-                                    owned -> SkyCyan
-                                    else -> HudMuted
-                                },
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp)
+                                text = item.name,
+                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.sp),
+                                color = HudWhite,
+                                maxLines = 1,
+                                textAlign = TextAlign.Center
                             )
+
+                            Surface(
+                                color = when {
+                                    equipped -> FrogEmerald
+                                    owned -> SkyCyan.copy(alpha = 0.25f)
+                                    canAfford -> TaxiGold
+                                    else -> HudMuted.copy(alpha = 0.22f)
+                                },
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    text = when {
+                                        equipped -> "EQUIPPED"
+                                        owned -> "EQUIP"
+                                        else -> "${item.cost}¢"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = when {
+                                        equipped || (!owned && canAfford) -> MidnightSky
+                                        owned -> SkyCyan
+                                        else -> HudMuted
+                                    },
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -683,7 +893,7 @@ private fun PlayingTopBarOnly(
                 }
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = "J${snapshot.jumpLevel} S${snapshot.speedLevel} G${snapshot.grappleLevel}",
+                    text = "J${snapshot.jumpLevel} S${snapshot.speedLevel} G${snapshot.grappleLevel} W${snapshot.wallRunLevel}",
                     style = MaterialTheme.typography.labelMedium,
                     color = HudMuted
                 )
@@ -723,8 +933,8 @@ private fun PlayingTopBarOnly(
                 }
             }
 
-            // Active gadgets strip: Hawk Shield, Rocket Boots pips, Jetpack fuel bar
-            if (snapshot.shieldCharges > 0 || snapshot.rocketBootsStacks > 0 || snapshot.jetpackLevel > 0) {
+            // Active gadgets strip: Hawk Shield & Rocket Boots pips
+            if (snapshot.shieldCharges > 0 || snapshot.rocketBootsStacks > 0) {
                 Row(
                     modifier = Modifier
                         .background(HudGlass, RoundedCornerShape(10.dp))
@@ -757,28 +967,6 @@ private fun PlayingTopBarOnly(
                                         .size(7.dp)
                                         .clip(CircleShape)
                                         .background(if (i < snapshot.airJumpsLeft) TaxiAmber else HudMuted.copy(alpha = 0.25f))
-                                )
-                            }
-                        }
-                    }
-                    if (snapshot.jetpackLevel > 0) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(Icons.Rounded.Whatshot, contentDescription = null, tint = TaxiGold, modifier = Modifier.size(14.dp))
-                            Box(
-                                modifier = Modifier
-                                    .width(46.dp)
-                                    .height(7.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(HudMuted.copy(alpha = 0.28f))
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxHeight()
-                                        .fillMaxWidth(snapshot.jetpackFuelRatio.coerceIn(0f, 1f))
-                                        .background(Brush.horizontalGradient(listOf(TaxiAmber, TaxiGold)))
                                 )
                             }
                         }
@@ -1064,6 +1252,14 @@ private fun UpgradeChoiceOverlay(
                             Icons.Rounded.GpsFixed,
                             "upgrade_grapple_card"
                         )
+                        UpgradeType.WALL_RUNNER -> UpgradeCardSpec(
+                            R.string.upgrade_wall_title,
+                            R.string.upgrade_wall_desc,
+                            "LV.${snapshot.wallRunLevel} → LV.${snapshot.wallRunLevel + 1}",
+                            Color(0xFF39FFAD),
+                            Icons.Rounded.DirectionsRun,
+                            "upgrade_wall_card"
+                        )
                         UpgradeType.ROCKET_BOOTS -> UpgradeCardSpec(
                             R.string.upgrade_rocket_title,
                             R.string.upgrade_rocket_desc,
@@ -1079,14 +1275,6 @@ private fun UpgradeChoiceOverlay(
                             SkyCyan,
                             Icons.Rounded.Shield,
                             "upgrade_shield_card"
-                        )
-                        UpgradeType.JETPACK -> UpgradeCardSpec(
-                            R.string.upgrade_jetpack_title,
-                            R.string.upgrade_jetpack_desc,
-                            "LV.${snapshot.jetpackLevel} → LV.${snapshot.jetpackLevel + 1}",
-                            Color(0xFFFF9248),
-                            Icons.Rounded.Whatshot,
-                            "upgrade_jetpack_card"
                         )
                     }
                     UpgradeCard(
@@ -1206,7 +1394,8 @@ private fun UpgradeCard(
 private fun PausedOverlay(
     snapshot: HudSnapshot,
     onResume: () -> Unit,
-    onRestart: () -> Unit
+    onRestart: () -> Unit,
+    onReturnToMenu: () -> Unit
 ) {
     Box(
         modifier = Modifier
@@ -1261,6 +1450,20 @@ private fun PausedOverlay(
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(stringResource(R.string.restart), style = MaterialTheme.typography.titleLarge)
             }
+            Button(
+                onClick = onReturnToMenu,
+                colors = ButtonDefaults.buttonColors(containerColor = MidnightSky.copy(alpha = 0.9f), contentColor = HudWhite),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .border(1.5.dp, HudBorder, RoundedCornerShape(14.dp))
+                    .testTag("pause_main_menu_button")
+            ) {
+                Icon(Icons.Rounded.Home, contentDescription = null)
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(stringResource(R.string.return_to_menu), style = MaterialTheme.typography.titleLarge)
+            }
         }
     }
 }
@@ -1269,7 +1472,8 @@ private fun PausedOverlay(
 private fun GameOverOverlay(
     snapshot: HudSnapshot,
     onPlayAgain: () -> Unit,
-    onOpenShop: () -> Unit
+    onOpenShop: () -> Unit,
+    onReturnToMenu: () -> Unit
 ) {
     val isDangerLoss = snapshot.gameOverReason == GameOverReason.FELL_TO_STREET ||
         snapshot.gameOverReason == GameOverReason.EATEN_BY_BIRD
@@ -1390,6 +1594,27 @@ private fun GameOverOverlay(
                     )
                 }
             }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Button(
+                onClick = onReturnToMenu,
+                colors = ButtonDefaults.buttonColors(containerColor = MidnightSky.copy(alpha = 0.85f), contentColor = HudWhite),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .height(48.dp)
+                    .widthIn(min = 210.dp)
+                    .border(1.5.dp, HudBorder, RoundedCornerShape(14.dp))
+                    .testTag("gameover_main_menu_button")
+            ) {
+                Icon(Icons.Rounded.Home, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.return_to_menu),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = HudWhite
+                )
+            }
         }
     }
 }
@@ -1424,25 +1649,18 @@ private fun StatPill(icon: ImageVector, iconTint: Color, text: String) {
 }
 
 private fun weatherVisual(weatherType: WeatherType, worldTheme: WorldTheme): Triple<ImageVector, Color, Int> =
-    when (worldTheme) {
-        WorldTheme.MOON -> Triple(Icons.Rounded.AutoAwesome, SkyCyan, R.string.weather_solar)
-        WorldTheme.VALHALLA -> if (weatherType == WeatherType.CLEAR || weatherType == WeatherType.MIST) {
-            Triple(Icons.Rounded.AutoAwesome, FrogEmerald, R.string.weather_aurora)
-        } else {
-            when (weatherType) {
-                WeatherType.RAIN -> Triple(Icons.Rounded.WaterDrop, SkyCyan, R.string.weather_rain)
-                else -> Triple(Icons.Rounded.Thunderstorm, TaxiAmber, R.string.weather_storm)
+    if (worldTheme == WorldTheme.MOON) {
+        Triple(Icons.Rounded.AutoAwesome, SkyCyan, R.string.weather_solar)
+    } else {
+        when (weatherType) {
+            WeatherType.SUNNY -> if (worldTheme == WorldTheme.VALHALLA) {
+                Triple(Icons.Rounded.AutoAwesome, FrogEmerald, R.string.weather_aurora)
+            } else {
+                Triple(Icons.Rounded.WbTwilight, TaxiGold, R.string.weather_sunny)
             }
-        }
-        WorldTheme.HOLLYWOOD -> if (weatherType == WeatherType.MIST) {
-            Triple(Icons.Rounded.Cloud, HudMuted, R.string.weather_mist)
-        } else {
-            Triple(Icons.Rounded.WbTwilight, TaxiGold, R.string.weather_clear)
-        }
-        WorldTheme.JAPAN -> when (weatherType) {
-            WeatherType.CLEAR -> Triple(Icons.Rounded.WbTwilight, TaxiGold, R.string.weather_clear)
-            WeatherType.MIST -> Triple(Icons.Rounded.Cloud, HudMuted, R.string.weather_mist)
+            WeatherType.CLOUDY -> Triple(Icons.Rounded.Cloud, HudMuted, R.string.weather_cloudy)
             WeatherType.RAIN -> Triple(Icons.Rounded.WaterDrop, SkyCyan, R.string.weather_rain)
+            WeatherType.SNOW -> Triple(Icons.Rounded.AcUnit, Color(0xFFD6ECFF), R.string.weather_snow)
             WeatherType.STORM -> Triple(Icons.Rounded.Thunderstorm, TaxiAmber, R.string.weather_storm)
         }
     }
